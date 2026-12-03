@@ -290,6 +290,11 @@ export interface Cotizacion {
   referencia?: string | null
   solicita?: string | null
 
+  /** Vigencia (sql/cotizaciones_vigencia.sql, lib/cotizacion-vigencia.ts): días hábiles desde la emisión, default 15. */
+  vigencia_dias_habiles?: number | null
+  /** Condición propia que REEMPLAZA la leyenda de días hábiles. */
+  vigencia_texto?: string | null
+
   created_at: string
   updated_at: string
   created_by?: string
@@ -844,6 +849,8 @@ export interface Inversion {
   comprobante_url: string | null
   tratamiento_contable: TratamientoContable
   notas: string | null
+  /** Folio del documento (sql/inversiones_folio.sql). RUT + folio no se repite entre inversiones y gastos. */
+  folio?: string | null
   created_at: string
   created_by: string | null
 }

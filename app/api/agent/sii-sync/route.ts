@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { requireAgentToken } from '@/lib/agent-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { claveDedup, filaDesdeDocumento, type FilaSugerida, type SiiDocumento } from '@/lib/agent-sii'
+import { clavesEnInversiones } from '@/lib/agent-inversiones-io'
 import { periodoAAAAMM, verificarImportaciones, type ImportacionSii, type LadoSii } from '@/lib/sii-cli'
 
 export const runtime = 'nodejs'
@@ -85,9 +86,20 @@ export async function POST(req: Request) {
       for (const row of data ?? []) yaCargado.add(claveDedup(row.rut_emisor, row.folio))
     }
   }
+  // …y contra lo cargado como INVERSIÓN (CH-6): un documento va una sola vez,
+  // como gasto o como inversión (si no, el estado de resultados lo cuenta doble).
+  let comoInversion = new Set<string>()
+  try {
+    comoInversion = await clavesEnInversiones(admin, folios)
+  } catch (e: any) {
+    return NextResponse.json({ error: `No se pudo revisar qué ya está cargado (inversiones): ${e?.message ?? e}` }, { status: 500 })
+  }
 
   const marcar = (f: FilaSugerida) => {
-    const out: any = { ...f, ya_cargado: yaCargado.has(claveDedup(f.rut_emisor, f.folio)) }
+    const clave = claveDedup(f.rut_emisor, f.folio)
+    const enInversion = comoInversion.has(clave)
+    const out: any = { ...f, ya_cargado: yaCargado.has(clave) || enInversion }
+    if (out.ya_cargado) out.cargado_como = enInversion ? 'inversion' : 'gasto'
     if (!incluirCrudo) delete out.crudo
     return out
   }
@@ -111,6 +123,6 @@ export async function POST(req: Request) {
       ya_cargados: comprasOut.concat(notasCreditoOut, honorariosOut).filter((f) => f.ya_cargado).length,
     },
     importado: Object.fromEntries(importaciones.map((i) => [i.lado, i.importado_at])),
-    nota: 'Solo lectura, desde la última importación del SII (`importado`: si fue antes de que cerrara el mes, pueden faltar documentos posteriores; se refresca con hilvan_sii_solicitar_importacion). Facturas y boletas NUEVAS: clasifícalas (origen mensual/proyecto, categoría o cotizacion_item_id) y cárgalas con hilvan_crear_gastos_bulk. Las NOTAS DE CRÉDITO (notas_credito) NO van por ahí: cárgalas con hilvan_crear_nota_credito (monto = el valor mostrado en POSITIVO; se persiste negativo; pasa referencia_folio = la factura que anula).',
+    nota: 'Solo lectura, desde la última importación del SII (`importado`: si fue antes de que cerrara el mes, pueden faltar documentos posteriores; se refresca con hilvan_sii_solicitar_importacion). ya_cargado incluye lo cargado como inversión (cargado_como=\'inversion\'): eso NO se carga como gasto. Una compra de activo (equipos, vehículo, software) se registra con hilvan_inversion_crear, no como gasto. Facturas y boletas NUEVAS: clasifícalas (origen mensual/proyecto, categoría o cotizacion_item_id) y cárgalas con hilvan_crear_gastos_bulk. Las NOTAS DE CRÉDITO (notas_credito) NO van por ahí: cárgalas con hilvan_crear_nota_credito (monto = el valor mostrado en POSITIVO; se persiste negativo; pasa referencia_folio = la factura que anula).',
   })
 }

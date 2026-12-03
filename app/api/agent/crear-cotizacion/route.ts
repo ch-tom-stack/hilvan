@@ -165,6 +165,9 @@ export async function POST(req: Request) {
       fecha_factura_emitida: cabecera.fecha_factura_emitida,
       numero_factura: cabecera.numero_factura,
       es_archivo: cabecera.historica,
+      // Vigencia: solo si vino; si no, la DB pone 15 días hábiles.
+      ...(cabecera.vigencia_dias_habiles !== undefined ? { vigencia_dias_habiles: cabecera.vigencia_dias_habiles } : {}),
+      ...(cabecera.vigencia_texto !== undefined ? { vigencia_texto: cabecera.vigencia_texto } : {}),
       created_by: createdBy,
     })
     .select('id')

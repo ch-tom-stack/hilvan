@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { vigenciaDe } from '@/lib/cotizacion-vigencia'
 import { requireAgentToken } from '@/lib/agent-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { registrarAccion } from '@/lib/agent-audit'
@@ -155,6 +156,8 @@ export async function POST(req: Request) {
       descripcion: original.descripcion,
       notas_internas: original.notas_internas,
       notas_cliente: original.notas_cliente,
+      // La copia conserva la vigencia (días y texto propio).
+      ...vigenciaDe(original),
       created_by: createdBy,
     })
     .select('id')

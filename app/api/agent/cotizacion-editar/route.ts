@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { requireAgentToken } from '@/lib/agent-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { registrarAccion } from '@/lib/agent-audit'
+import { normalizarVigenciaEntrada } from '@/lib/cotizacion-vigencia'
 
 export const runtime = 'nodejs'
 
@@ -72,6 +73,10 @@ export async function POST(req: Request) {
     if (!Number.isFinite(n) || n < 0) return NextResponse.json({ error: 'descuento_global debe ser un número ≥ 0' }, { status: 400 })
     cambios.descuento_global = n
   }
+
+  const vig = normalizarVigenciaEntrada(body)
+  if (!vig.ok) return NextResponse.json({ error: vig.error }, { status: 400 })
+  Object.assign(cambios, vig.cambios)
 
   if (Object.keys(cambios).length === 0) {
     return NextResponse.json({ error: 'Debe venir al menos un campo a editar' }, { status: 400 })

@@ -51,6 +51,11 @@ const TABLAS_DELETE = ['rendicion_mensual_gastos', 'rendicion_gastos', 'misiones
 //  - CRONOS (CH-11): 'crear-crono' borra el crono (hitos por CASCADE);
 //    'crono-editar' restaura payload.previo; 'crono-hitos' y 'crono-compuertas'
 //    restauran el conjunto COMPLETO previo (payload.previo).
+//  - 'compaginar': borra el compaginado; 'compaginado-editar': restaura
+//    payload.previo (titulo, cotizacion_ids, portada, huellas, portada_editada_en).
+//  - INVERSIONES: 'inversion-crear' borra la fila; 'inversion-editar' restaura
+//    payload.previo; 'gasto-a-inversion' reinserta el gasto (mismo id) y borra
+//    la inversión.
 //  - Otras herramientas de gastos (insert): DELETE de la fila.
 //  - Pago de cotización (update): set fecha_pago_recibido = null.
 // Marca la acción como deshecha.
@@ -95,6 +100,63 @@ export async function POST(req: Request) {
     }
     await admin.from('agente_acciones').update({ deshecha: true }).eq('id', accion_id)
     return NextResponse.json({ ok: true, filas_restauradas: previo.length })
+  }
+
+  // ── Compaginados: crear → borra; editar → restaura las columnas previas ─────
+  if (accion.herramienta === 'compaginar') {
+    if (!accion.resultado_id) return NextResponse.json({ error: 'La acción no guardó el compaginado' }, { status: 400 })
+    const { error } = await admin.from('compaginados').delete().eq('id', accion.resultado_id)
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+    await admin.from('agente_acciones').update({ deshecha: true }).eq('id', accion_id)
+    return NextResponse.json({ ok: true, borrado: accion.resultado_id })
+  }
+  if (accion.herramienta === 'compaginado-editar') {
+    const payload = accion.payload as { previo?: Record<string, unknown> } | null
+    const COLS = ['titulo', 'cotizacion_ids', 'portada', 'huellas', 'portada_editada_en']
+    const previo = payload?.previo
+    if (!accion.resultado_id || !previo || Object.keys(previo).some(k => !COLS.includes(k))) {
+      return NextResponse.json({ error: 'La acción no guardó los valores previos' }, { status: 400 })
+    }
+    const { error } = await admin.from('compaginados').update({ ...previo, updated_at: new Date().toISOString() }).eq('id', accion.resultado_id)
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+    await admin.from('agente_acciones').update({ deshecha: true }).eq('id', accion_id)
+    return NextResponse.json({ ok: true, restaurado: accion.resultado_id })
+  }
+
+  // ── Inversiones (CH-6) ──────────────────────────────────────────────────────
+  if (accion.herramienta === 'inversion-crear') {
+    if (!accion.resultado_id) return NextResponse.json({ error: 'La acción no guardó la inversión' }, { status: 400 })
+    const { error } = await admin.from('inversiones').delete().eq('id', accion.resultado_id)
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+    await admin.from('agente_acciones').update({ deshecha: true }).eq('id', accion_id)
+    return NextResponse.json({ ok: true, borrada: accion.resultado_id })
+  }
+  if (accion.herramienta === 'inversion-editar') {
+    const payload = accion.payload as { previo?: Record<string, unknown> } | null
+    const COLS = ['categoria', 'descripcion', 'proveedor', 'rut_proveedor', 'folio', 'fecha_compra', 'monto', 'tipo_documento',
+      'factura_casa_hiedra', 'comprobante_url', 'tratamiento_contable', 'notas']
+    const previo = payload?.previo
+    if (!accion.resultado_id || !previo || Object.keys(previo).some(k => !COLS.includes(k))) {
+      return NextResponse.json({ error: 'La acción no guardó los valores previos' }, { status: 400 })
+    }
+    const { error } = await admin.from('inversiones').update(previo).eq('id', accion.resultado_id)
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+    await admin.from('agente_acciones').update({ deshecha: true }).eq('id', accion_id)
+    return NextResponse.json({ ok: true, restaurada: accion.resultado_id })
+  }
+  if (accion.herramienta === 'gasto-a-inversion') {
+    // Primero vuelve el gasto (mismo id); recién entonces se borra la inversión.
+    const payload = accion.payload as { gasto_tabla?: string; gasto?: Record<string, unknown> } | null
+    const tabla = payload?.gasto_tabla
+    if (!accion.resultado_id || !payload?.gasto || (tabla !== 'rendicion_gastos' && tabla !== 'rendicion_mensual_gastos')) {
+      return NextResponse.json({ error: 'La acción no guardó el gasto original' }, { status: 400 })
+    }
+    const { error: eIns } = await admin.from(tabla).insert(payload.gasto)
+    if (eIns) return NextResponse.json({ error: `No se pudo reinsertar el gasto: ${eIns.message}` }, { status: 500 })
+    const { error: eDel } = await admin.from('inversiones').delete().eq('id', accion.resultado_id)
+    if (eDel) return NextResponse.json({ error: `El gasto volvió, pero no se pudo borrar la inversión ${accion.resultado_id}: ${eDel.message}` }, { status: 500 })
+    await admin.from('agente_acciones').update({ deshecha: true }).eq('id', accion_id)
+    return NextResponse.json({ ok: true, inversion_borrada: accion.resultado_id, gasto_restaurado: (payload.gasto as any).id })
   }
 
   // ── Cotización eliminada: reinserta el árbol completo con los mismos ids ────

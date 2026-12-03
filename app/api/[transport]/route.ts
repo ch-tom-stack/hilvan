@@ -394,7 +394,7 @@ const baseHandler = createMcpHandler(
       {
         title: 'Crear cotización',
         description:
-          'Crea una cotización COMPLETA, idéntica a la de un usuario y 100% editable en la app después. Define nombre (requerido) y, opcionalmente, cliente final —la marca— (cliente_id o cliente_nombre_libre), agencia intermediaria (agencia_id o agencia_nombre_libre), proyecto, IVA, descuento global, notas y la estructura de departamentos → subgrupos → ítems. Si no entregas departamentos, crea los 8 por defecto (como "Nueva cotización"). Para importar cotizaciones HISTÓRICAS (pre-Hilván): pasa serie="ARCH" (numeración propia CH-ARCH-001… que no toca el contador activo) + historica=true (flag es_archivo, queda fuera de métricas). Devuelve {cotizacion_id, numero, url}. Reversible con hilvan_deshacer (borra todo en cascada). CONFIRMA con el usuario antes de llamar; crea una cotización editable en la app.',
+          'Crea una cotización COMPLETA, idéntica a la de un usuario y 100% editable en la app después. Define nombre (requerido) y, opcionalmente, cliente final —la marca— (cliente_id o cliente_nombre_libre), agencia intermediaria (agencia_id o agencia_nombre_libre), proyecto, IVA, descuento global, notas y la estructura de departamentos → subgrupos → ítems. Si no entregas departamentos, crea los 8 por defecto (como "Nueva cotización"). Vigencia: 15 días hábiles salvo que pases vigencia_dias_habiles o vigencia_texto (condición propia que reemplaza la leyenda). Para importar cotizaciones HISTÓRICAS (pre-Hilván): pasa serie="ARCH" (numeración propia CH-ARCH-001… que no toca el contador activo) + historica=true (flag es_archivo, queda fuera de métricas). Devuelve {cotizacion_id, numero, url}. Reversible con hilvan_deshacer (borra todo en cascada). CONFIRMA con el usuario antes de llamar; crea una cotización editable en la app.',
         inputSchema: {
           nombre: z.string(),
           cliente_id: z.string().optional(),
@@ -414,6 +414,8 @@ const baseHandler = createMcpHandler(
           numero_factura: z.string().optional(),
           serie: z.string().optional().describe('serie alternativa de numeración, solo letras 2-8 (ej. "ARCH" → CH-ARCH-001); default: serie activa CH-{año}-NNN'),
           historica: z.boolean().optional().describe('true = cotización de archivo (es_archivo): fuera de métricas/pipeline. default false'),
+          vigencia_dias_habiles: z.number().int().optional().describe('vigencia en días hábiles desde la emisión (descuenta fines de semana y feriados de Chile). default 15'),
+          vigencia_texto: z.string().optional().describe('condición propia que REEMPLAZA la leyenda de días hábiles, ej. "Valores válidos para grabaciones realizadas en enero de 2027". Úsalo cuando la condición no se expresa en días; no la repitas en notas_cliente'),
           departamentos: z
             .array(
               z.object({
@@ -1165,7 +1167,7 @@ const baseHandler = createMcpHandler(
       {
         title: 'Editar campos de la cotización',
         description:
-          'Edita campos a nivel cotización (título, descripción, cliente, agencia, IVA, descuento, notas, formato y el Encargo). Debe venir al menos un campo. ENCABEZADO: cliente_id / cliente_nombre_libre es el CLIENTE FINAL (la marca); agencia_id / agencia_nombre_libre la contraparte intermedia, opcional. cliente_final es un campo HEREDADO del modelo viejo: no lo uses en cotizaciones nuevas. Reversible con hilvan_deshacer. CONFIRMA con el usuario antes de llamar.',
+          'Edita campos a nivel cotización (título, descripción, cliente, agencia, IVA, descuento, notas, formato, vigencia y el Encargo). VIGENCIA: toda cotización cierra NOTAS con "Esta cotización tiene una vigencia de N días hábiles desde su fecha de emisión." (N = vigencia_dias_habiles, 15 por defecto); si la cotización tiene una condición propia que no se expresa en días, ponla en vigencia_texto (reemplaza la leyenda) y sácala de notas_cliente para que no aparezca dos veces. Debe venir al menos un campo. ENCABEZADO: cliente_id / cliente_nombre_libre es el CLIENTE FINAL (la marca); agencia_id / agencia_nombre_libre la contraparte intermedia, opcional. cliente_final es un campo HEREDADO del modelo viejo: no lo uses en cotizaciones nuevas. Reversible con hilvan_deshacer. CONFIRMA con el usuario antes de llamar.',
         inputSchema: {
           cotizacion_id: z.string(),
           nombre: z.string().optional(),
@@ -1186,6 +1188,8 @@ const baseHandler = createMcpHandler(
           cliente_final: z.string().optional().describe('HEREDADO (modelo viejo). Usa cliente_nombre_libre + agencia_nombre_libre'),
           medios: z.string().optional(),
           referencia: z.string().optional(),
+          vigencia_dias_habiles: z.number().int().optional().describe('días hábiles de vigencia desde la emisión (1–365; default de la casa: 15)'),
+          vigencia_texto: z.string().nullable().optional().describe('condición propia que REEMPLAZA la leyenda de días hábiles; null la quita y vuelve a la leyenda de días'),
         },
       },
       async (args, extra) => ok(await callAgent(extra as ToolExtra, 'POST', '/cotizacion-editar', args)),
@@ -1196,7 +1200,7 @@ const baseHandler = createMcpHandler(
       {
         title: 'Detalle de cotización con precios',
         description:
-          'Desglose CON precios de una cotización + RESUMEN (subtotal por departamento, neto, descuento, IVA, total). A nivel cotización trae cliente, agencia, cliente_id, agencia_id, solicita, medios, referencia y —salvo incluir_textos=false— descripcion, notas_cliente y notas_internas. Cada departamento trae departamento_id y `vacio` (sin ítems ni sub-grupos: se puede eliminar); cada sub-grupo subgrupo_id y `vacio`; cada ítem item_id, departamento_id, subgrupo_id, descripcion, precio_cliente, cantidad, dias, unidad, incluido, con_boleta, tasa_boleta y subtotal. Pasa `numero` (ej. CH-COT-005) o `cotizacion_id`. Solo lectura.',
+          'Desglose CON precios de una cotización + RESUMEN (subtotal por departamento, neto, descuento, IVA, total). A nivel cotización trae cliente, agencia, cliente_id, agencia_id, solicita, medios, referencia y —salvo incluir_textos=false— descripcion, notas_cliente y notas_internas. Cada departamento trae departamento_id y `vacio` (sin ítems ni sub-grupos: se puede eliminar); cada sub-grupo subgrupo_id y `vacio`; cada ítem item_id, departamento_id, subgrupo_id, descripcion, precio_cliente, cantidad, dias, unidad, incluido, con_boleta, tasa_boleta y subtotal. VIGENCIA: vigencia_dias_habiles, vigencia_texto, fecha_emision (la "Fecha:" del PDF), vigente_hasta (salta fines de semana y feriados de Chile; null si hay vigencia_texto), vencida y leyenda_vigencia (la línea que lee el cliente; null si está aprobada, en producción o cerrada). Pasa `numero` (ej. CH-COT-005) o `cotizacion_id`. Solo lectura.',
         inputSchema: {
           numero: z.string().optional(),
           cotizacion_id: z.string().optional(),
@@ -1275,7 +1279,7 @@ const baseHandler = createMcpHandler(
       {
         title: 'Duplicar / versión / variante de cotización',
         description:
-          'Copia una cotización completa (cabecera + departamentos + subgrupos + ítems, incluyendo precios de bundle). modo="copia" crea un grupo NUEVO con número nuevo (como "Duplicar" en la UI); modo="version" crea otra versión en el MISMO grupo (version = máx+1); modo="variante" crea una variante (misma versión, siguiente letra libre o la que pases en `variante`). Reversible con hilvan_deshacer (borra la copia completa, y el grupo si era "copia"). CONFIRMA con el usuario antes de llamar.',
+          'Copia una cotización completa (cabecera + departamentos + subgrupos + ítems, incluyendo precios de bundle). modo="copia" crea un grupo NUEVO con número nuevo (como "Duplicar" en la UI); modo="version" crea otra versión en el MISMO grupo (version = máx+1); modo="variante" crea una variante (misma versión, siguiente letra libre o la que pases en `variante`). La copia conserva la vigencia (vigencia_dias_habiles y vigencia_texto). Reversible con hilvan_deshacer (borra la copia completa, y el grupo si era "copia"). CONFIRMA con el usuario antes de llamar.',
         inputSchema: {
           cotizacion_id: z.string(),
           modo: z.enum(['copia', 'version', 'variante']),
@@ -1284,6 +1288,182 @@ const baseHandler = createMcpHandler(
         },
       },
       async (args, extra) => ok(await callAgent(extra as ToolExtra, 'POST', '/cotizacion-duplicar', args)),
+    )
+
+    // ── PDF y compaginado (sin navegador) ───────────────────────────────────
+    server.registerTool(
+      'hilvan_cotizacion_pdf',
+      {
+        title: 'PDF de cotización (link + texto que lee el cliente)',
+        description:
+          'El PDF de una cotización sin abrir el navegador. Devuelve `url` (abre el PDF tal como lo recibe el cliente; link firmado que vence en 30 días y sirve también para borradores), `nombre_archivo`, `paginas`, `resumen` {neto, iva, total} y `texto_cliente`: TODO lo que imprime el PDF, en el orden en que se lee (título, encabezado, categorías e ítems con glosas y precios, totales, NOTAS con la vigencia, facturación y pago, pie). Sale del mismo modelo que dibuja el PDF, así que sirve para "revisa que no haya nada que el cliente no pueda ver": lo que no está ahí, el cliente no lo ve (las notas internas nunca aparecen). `url_vista_cliente` es la página web del cliente si la cotización ya se envió. Solo lectura.',
+        inputSchema: { cotizacion_id: z.string().describe('uuid de la cotización (de hilvan_buscar_cotizacion)') },
+      },
+      async ({ cotizacion_id }, extra) =>
+        ok(await callAgent(extra as ToolExtra, 'GET', `/cotizacion-pdf?cotizacion_id=${encodeURIComponent(cotizacion_id)}`)),
+    )
+
+    const columnaPortada = z.object({
+      titulo: z.string(),
+      alinear: z.enum(['izquierda', 'derecha', 'centro']).optional(),
+      ancho: z.number().optional().describe('peso relativo de la columna; sin esto, proporcional al largo del contenido'),
+    })
+    const bloquePortada = z.union([
+      z.object({ tipo: z.literal('parrafo'), texto: z.string().describe('admite **negrita**') }),
+      z.object({ tipo: z.literal('nota'), texto: z.string().describe('texto chico en gris') }),
+      z.object({
+        tipo: z.literal('tabla'),
+        columnas: z.array(columnaPortada),
+        filas: z.array(z.array(z.string())).describe('una celda por columna; un salto de línea (\\n) en la celda pone las líneas siguientes chicas en gris (detalle)'),
+      }),
+    ])
+    const portadaSchema = z.object({
+      rotulo: z.string().describe('va en la barra gris superior, en mayúsculas espaciadas, ej. "Propuesta | Proyecto — cómo leer estas cotizaciones"'),
+      cliente: z.string().optional(),
+      secciones: z.array(z.object({
+        titulo: z.string().optional().describe('barra gris de la sección; sin título = párrafos de introducción'),
+        bloques: z.array(bloquePortada),
+      })),
+    })
+
+    server.registerTool(
+      'hilvan_compaginar',
+      {
+        title: 'Compaginar cotizaciones en un PDF',
+        description:
+          'Junta varias cotizaciones en UN PDF, con una portada explicativa opcional delante, y devuelve un link público de descarga (token no adivinable, como el link de cotización del cliente) para entregárselo a Tomás. La portada usa la misma plantilla del PDF de cotización (logo, barras grises, misma tipografía y pie); la fecha y los números de cotización del encabezado los pone el servidor. Las cotizaciones se arman AL DESCARGAR con sus datos actuales: si cambias un precio, la misma URL lo muestra sin regenerar nada. Lo que puede quedar viejo es la PORTADA (cifras que escribiste tú): hilvan_compaginado avisa cuando una cotización cambió después de la última edición de la portada. Devuelve compaginado_id, url, paginas, indice (desde qué página parte cada cotización), texto_portada (para revisarla) y avisos. Solo muestra lo que ya muestra el PDF de cada cotización. Claves desconocidas → error. Reversible con hilvan_deshacer (borra el compaginado). CONFIRMA con el usuario antes de llamar.',
+        inputSchema: {
+          titulo: z.string().describe('nombre del documento; también el nombre del archivo'),
+          cotizacion_ids: z.array(z.string()).describe('uuids en el orden en que van en el documento'),
+          portada: portadaSchema.optional(),
+        },
+      },
+      async (args, extra) => ok(await callAgent(extra as ToolExtra, 'POST', '/compaginar', args)),
+    )
+
+    server.registerTool(
+      'hilvan_compaginado',
+      {
+        title: 'Leer un compaginado',
+        description:
+          'Lee un compaginado: url (la misma de siempre), paginas e indice ACTUALES, la portada y su texto_portada, y `avisos`/`cotizaciones_cambiadas` cuando alguna cotización incluida cambió después de la última edición de la portada (entonces sus cifras pueden estar desfasadas: reescríbela con hilvan_compaginado_editar, o marca portada_al_dia=true si sigue correcta). Solo lectura.',
+        inputSchema: { compaginado_id: z.string() },
+      },
+      async ({ compaginado_id }, extra) =>
+        ok(await callAgent(extra as ToolExtra, 'GET', `/compaginado?compaginado_id=${encodeURIComponent(compaginado_id)}`)),
+    )
+
+    server.registerTool(
+      'hilvan_compaginado_editar',
+      {
+        title: 'Editar un compaginado',
+        description:
+          'Cambia el título, las cotizaciones o su orden (cotizacion_ids completo, en el orden nuevo) o la portada (completa; null la quita) de un compaginado. La URL no cambia. Editar la portada, o pasar portada_al_dia=true ("la revisé y sigue correcta"), la deja al día con las cotizaciones de hoy y apaga el aviso de desfase. Claves desconocidas → error. Reversible con hilvan_deshacer (restaura lo anterior). CONFIRMA con el usuario antes de llamar.',
+        inputSchema: {
+          compaginado_id: z.string(),
+          titulo: z.string().optional(),
+          cotizacion_ids: z.array(z.string()).optional(),
+          portada: portadaSchema.nullable().optional(),
+          portada_al_dia: z.boolean().optional(),
+        },
+      },
+      async (args, extra) => ok(await callAgent(extra as ToolExtra, 'POST', '/compaginado-editar', args)),
+    )
+
+    // ── Inversiones de capital (CH-6) ────────────────────────────────────────
+    const tipoInversion = z
+      .string()
+      .describe('equipo_audiovisual | vehiculo | software | consultoria | otro (acepta "equipos", "vehículos", "consultorías")')
+    server.registerTool(
+      'hilvan_inversion_crear',
+      {
+        title: 'Registrar inversión',
+        description:
+          'Registra una INVERSIÓN de capital (compra de equipos, vehículo, software, consultoría) en /financiero/inversiones. NO es un gasto: el estado de resultados la muestra en su propia columna, así que una compra de activo va por aquí y NO por hilvan_crear_gastos_bulk. Con factura exige rut_emisor, razon_social_emisor, folio y credito_fiscal (¿factura a nombre de Casa Hiedra que genera crédito fiscal IVA?). monto + monto_es: "bruto" = IVA incluido, "neto" = se le suma 19% con factura; se guarda bruto. Rechaza (409) si ese RUT + folio ya está como inversión o como gasto; si estaba como gasto y es inversión, usa hilvan_gasto_a_inversion. Si el documento está en el RCV importado, el bruto debe calzar con su total. Desde ahí hilvan_sii_sync lo marca ya_cargado (cargado_como="inversion"). Solo registra: no da consejo de inversión. Reversible con hilvan_deshacer. CONFIRMA con el usuario antes de llamar.',
+        inputSchema: {
+          descripcion: z.string(),
+          tipo: tipoInversion,
+          fecha_compra: z.string().describe('YYYY-MM-DD (fecha del documento)'),
+          monto: z.number().positive(),
+          monto_es: z.enum(['bruto', 'neto']),
+          tipo_documento: z.enum(['factura', 'sin_documento']).optional().describe('default factura'),
+          rut_emisor: z.string().optional(),
+          razon_social_emisor: z.string().optional(),
+          folio: z.string().optional(),
+          credito_fiscal: z.boolean().optional().describe('obligatorio con factura'),
+          tratamiento_contable: z.enum(['activo_fijo', 'gasto_directo']).optional().describe('default activo_fijo'),
+          comprobante_url: z.string().optional(),
+          notas: z.string().optional(),
+        },
+      },
+      async (args, extra) => ok(await callAgent(extra as ToolExtra, 'POST', '/inversion-crear', args)),
+    )
+
+    server.registerTool(
+      'hilvan_inversiones',
+      {
+        title: 'Inversiones',
+        description:
+          'Lista las inversiones de capital (CH-6) con neto e IVA crédito calculados como en el estado de resultados, más totales. Filtros: periodo ("2026-06", "202606" o "2026") por fecha de compra, y tipo. Solo lectura; solo informa, sin consejo de inversión.',
+        inputSchema: {
+          periodo: z.string().optional(),
+          tipo: tipoInversion.optional(),
+        },
+      },
+      async ({ periodo, tipo }, extra) => {
+        const qs = new URLSearchParams()
+        if (periodo) qs.set('periodo', periodo)
+        if (tipo) qs.set('tipo', tipo)
+        const q = qs.toString()
+        return ok(await callAgent(extra as ToolExtra, 'GET', `/inversiones${q ? `?${q}` : ''}`))
+      },
+    )
+
+    server.registerTool(
+      'hilvan_inversion_editar',
+      {
+        title: 'Editar inversión',
+        description:
+          'Corrige una inversión (id de hilvan_inversiones): descripcion, tipo, fecha_compra, monto (siempre con monto_es), y si hace falta el documento (rut_emisor, razon_social_emisor, folio, tipo_documento, credito_fiscal), tratamiento_contable o notas. Solo manda lo que cambia; la fila resultante se valida como al crear y no puede chocar con otro documento cargado. Reversible con hilvan_deshacer. CONFIRMA con el usuario antes de llamar.',
+        inputSchema: {
+          inversion_id: z.string(),
+          descripcion: z.string().optional(),
+          tipo: tipoInversion.optional(),
+          fecha_compra: z.string().optional(),
+          monto: z.number().positive().optional(),
+          monto_es: z.enum(['bruto', 'neto']).optional(),
+          tipo_documento: z.enum(['factura', 'sin_documento']).optional(),
+          rut_emisor: z.string().optional(),
+          razon_social_emisor: z.string().optional(),
+          folio: z.string().optional(),
+          credito_fiscal: z.boolean().optional(),
+          tratamiento_contable: z.enum(['activo_fijo', 'gasto_directo']).optional(),
+          comprobante_url: z.string().optional(),
+          notas: z.string().optional(),
+        },
+      },
+      async (args, extra) => ok(await callAgent(extra as ToolExtra, 'POST', '/inversion-editar', args)),
+    )
+
+    server.registerTool(
+      'hilvan_gasto_a_inversion',
+      {
+        title: 'Pasar gasto a inversión',
+        description:
+          'Un gasto ya cargado que en realidad es compra de activo pasa a inversión en un paso: crea la inversión con los datos del documento (RUT, razón social, folio, fecha, monto bruto) y borra el gasto. Se niega si el gasto está conciliado con el banco o en un lote de transferencias (las inversiones no se concilian), o si el documento ya está como inversión (entonces sobra el gasto: hilvan_eliminar_gasto). credito_fiscal por defecto el del gasto. motivo obligatorio. Reversible con hilvan_deshacer (reinserta el gasto y borra la inversión). CONFIRMA con el usuario antes de llamar.',
+        inputSchema: {
+          gasto_id: z.string(),
+          origen: z.enum(['mensual', 'proyecto']),
+          tipo: tipoInversion,
+          motivo: z.string(),
+          descripcion: z.string().optional(),
+          fecha_compra: z.string().optional().describe('si el gasto no tiene fecha_documento'),
+          credito_fiscal: z.boolean().optional(),
+          tratamiento_contable: z.enum(['activo_fijo', 'gasto_directo']).optional(),
+          notas: z.string().optional(),
+        },
+      },
+      async (args, extra) => ok(await callAgent(extra as ToolExtra, 'POST', '/gasto-a-inversion', args)),
     )
 
     // ── Conciliación bancaria ────────────────────────────────────────────────

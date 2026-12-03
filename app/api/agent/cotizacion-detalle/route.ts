@@ -4,6 +4,9 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { porOrden } from '@/lib/orden'
 import { encabezadoCotizacion } from '@/lib/cotizaciones-encabezado'
 import { subtotalItem, subtotalSubgrupo, subtotalDepartamento, calcularTotales } from '@/lib/cotizaciones-calc'
+import { vigenciaCotizacion, fechaChile } from '@/lib/cotizacion-vigencia'
+import { mapaFeriados } from '@/lib/crono'
+import { cargarFeriados } from '@/lib/agent-crono'
 
 export const runtime = 'nodejs'
 
@@ -39,9 +42,8 @@ export async function GET(req: Request) {
 
   const { data: cots, error } = await admin
     .from('cotizaciones')
-    .select(`id, version, variante, estado, nombre, con_iva, descuento_global, descuento_global_tipo,
-      descripcion, notas_cliente, notas_internas, solicita, cliente_final, medios, referencia,
-      cliente_id, cliente_nombre_libre, agencia_id, agencia_nombre_libre,
+    // `*` (no lista fija): trae también fecha_envio/created_at y la vigencia.
+    .select(`*,
       cliente:clientes!cliente_id(nombre, empresa), agencia:clientes!agencia_id(nombre, empresa),
       grupo:cotizacion_grupos(numero_base),
       departamentos:cotizacion_departamentos(id, nombre, orden, precio_manual,
@@ -49,6 +51,9 @@ export async function GET(req: Request) {
         items:cotizacion_items(*))`)
     .in('id', ids)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+
+  const feriados = mapaFeriados(await cargarFeriados(admin))
+  const hoy = fechaChile(new Date().toISOString())!
 
   const itemOut = (i: any) => ({
     item_id: i.id, nombre: i.nombre, tipo: i.tipo,
@@ -79,6 +84,19 @@ export async function GET(req: Request) {
       cliente: enc.cliente, agencia: enc.agencia,
       cliente_id: cot.cliente_id ?? null, agencia_id: cot.agencia_id ?? null,
       solicita: cot.solicita ?? null, medios: cot.medios ?? null, referencia: cot.referencia ?? null,
+      // Vigencia: vigente_hasta salta fines de semana y feriados; leyenda = lo
+      // que lee el cliente (null si está aprobada/en producción/cerrada).
+      ...(() => {
+        const v = vigenciaCotizacion(cot, feriados, hoy)
+        return {
+          vigencia_dias_habiles: v.vigencia_dias_habiles,
+          vigencia_texto: v.vigencia_texto,
+          fecha_emision: v.emitida,
+          vigente_hasta: v.vigente_hasta,
+          vencida: v.vencida,
+          leyenda_vigencia: v.leyenda,
+        }
+      })(),
       ...(incluirTextos ? {
         descripcion: cot.descripcion ?? null,
         notas_cliente: cot.notas_cliente ?? null,

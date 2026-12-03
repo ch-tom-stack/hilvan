@@ -163,3 +163,5 @@ GRANT ALL ON public.sii_trabajador  TO service_role;
 GRANT ALL ON public.cuentas_bancarias TO service_role;
 GRANT ALL ON public.pagos_lotes       TO service_role;
 GRANT ALL ON public.pagos_lote_items  TO service_role;
+-- Compaginados: portada + N cotizaciones en un PDF (schema en sql/compaginados.sql)
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.compaginados TO service_role;

@@ -5,6 +5,9 @@ import { numeroCotizacion, formatCLP } from '@/types'
 import type { CotizacionGrupo, Cotizacion, Etiqueta } from '@/types'
 import EtiquetaPicker from '@/components/ui/EtiquetaPicker'
 import { etiquetaEncabezado } from '@/lib/cotizaciones-encabezado'
+import { getFeriados } from '@/app/actions/cronos'
+import { mapaFeriados, formatoCorto, type MapaFeriados } from '@/lib/crono'
+import { vigenciaCotizacion, fechaChile } from '@/lib/cotizacion-vigencia'
 
 const ESTADO_LABELS: Record<string, { label: string; color: string }> = {
   borrador:      { label: 'Borrador',      color: 'bg-ch-muted/20 text-ch-muted' },
@@ -36,10 +39,14 @@ export default async function CotizacionesPage({
   searchParams: Promise<{ q?: string; estado?: string; etiqueta?: string }>
 }) {
   const { q, estado, etiqueta } = await searchParams
-  const [grupos, etiquetasDisponibles] = await Promise.all([
+  const [grupos, etiquetasDisponibles, feriadosLista] = await Promise.all([
     getCotizacionesGrupos(q, estado, etiqueta) as Promise<CotizacionGrupo[]>,
     getEtiquetasCotizacion(),
+    getFeriados(),
   ])
+  // Vigencia: solo informa ("vencida"), no cambia ningún estado.
+  const feriados = mapaFeriados(feriadosLista)
+  const hoy = fechaChile(new Date().toISOString())!
   const hayFiltro = Boolean(q || estado || etiqueta)
 
   return (
@@ -150,7 +157,7 @@ export default async function CotizacionesPage({
       ) : (
         <div className="space-y-3">
           {grupos.map((grupo) => (
-            <GrupoCotizacion key={grupo.id} grupo={grupo} etiquetasDisponibles={etiquetasDisponibles} />
+            <GrupoCotizacion key={grupo.id} grupo={grupo} etiquetasDisponibles={etiquetasDisponibles} feriados={feriados} hoy={hoy} />
           ))}
         </div>
       )}
@@ -158,7 +165,7 @@ export default async function CotizacionesPage({
   )
 }
 
-function GrupoCotizacion({ grupo, etiquetasDisponibles }: { grupo: CotizacionGrupo; etiquetasDisponibles: Etiqueta[] }) {
+function GrupoCotizacion({ grupo, etiquetasDisponibles, feriados, hoy }: { grupo: CotizacionGrupo; etiquetasDisponibles: Etiqueta[]; feriados: MapaFeriados; hoy: string }) {
   const cotizaciones = (grupo.cotizaciones ?? []).sort((a: Cotizacion, b: Cotizacion) => {
     if (a.version !== b.version) return b.version - a.version
     return (a.variante ?? '') > (b.variante ?? '') ? 1 : -1
@@ -213,6 +220,10 @@ function GrupoCotizacion({ grupo, etiquetasDisponibles }: { grupo: CotizacionGru
           // vieja es normal, no necesita atención). Señal blanda: solo atenúa.
           const diasSinMovimiento = (Date.now() - new Date(cot.updated_at).getTime()) / 86400000
           const stale = diasSinMovimiento > 30 && (cot.estado === 'borrador' || cot.estado === 'enviada')
+          // Vencida: pasó su vigencia (lib/cotizacion-vigencia.ts). Solo se marca
+          // en borradores y enviadas; nada cambia de estado solo.
+          const vig = vigenciaCotizacion(cot, feriados, hoy)
+          const vencida = vig.vencida && (cot.estado === 'borrador' || cot.estado === 'enviada')
           return (
             <Link
               key={cot.id}
@@ -231,6 +242,14 @@ function GrupoCotizacion({ grupo, etiquetasDisponibles }: { grupo: CotizacionGru
               {/* Estado + fecha */}
               <div className="flex items-center gap-3 mt-1.5 sm:mt-0 ml-[calc(0.5rem+10px)] sm:ml-0">
                 <TagEstado estado={cot.estado} />
+                {vencida && (
+                  <span
+                    title={`Vigente hasta el ${formatoCorto(vig.vigente_hasta)}`}
+                    className="inline-block px-2 py-0.5 text-[10px] font-body tracking-wider uppercase font-medium bg-ch-gold/15 text-ch-gold"
+                  >
+                    Vencida
+                  </span>
+                )}
                 <span className="font-body text-xs text-ch-muted">
                   {formatFecha(cot.updated_at)}
                   {stale && <span className="ml-1.5 text-ch-subtle">· sin movimiento</span>}

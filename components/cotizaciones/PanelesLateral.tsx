@@ -4,6 +4,8 @@ import { useState } from 'react'
 import { actualizarCotizacion } from '@/app/actions/cotizaciones'
 import type { Cotizacion } from '@/types'
 import { encabezadoCotizacion } from '@/lib/cotizaciones-encabezado'
+import { toastError } from '@/lib/toast'
+import { leyendaVigencia, diasVigencia, VIGENCIA_DIAS_MAX } from '@/lib/cotizacion-vigencia'
 
 // ─── ENCARGO PANEL ───────────────────────────────────────────────────────────
 
@@ -12,7 +14,6 @@ const NOTAS_SUGERIDAS = [
   'Se entregará todo el material en baja calidad para las correcciones de montaje y postproducción (se considera una corrección por etapa).',
   'Se solicita una reunión de pre-producción para definir criterios y revisar referencias.',
   'Los precios no incluyen IVA.',
-  'Cotización válida por 30 días desde la fecha de emisión.',
   'Los tiempos de entrega se acordarán en reunión de pre-producción.',
 ]
 
@@ -122,6 +123,7 @@ export function NotasPanel({ cot, setCot }: { cot: Cotizacion; setCot: React.Dis
             placeholder="Condiciones, aclaraciones…"
             className="w-full bg-transparent border border-ch-border/40 text-ch-cream font-body text-xs px-2 py-1.5 focus:outline-none focus:border-ch-cream/60 transition-colors placeholder:text-ch-muted/40 resize-none"
           />
+          <VigenciaCampos cot={cot} setCot={setCot} />
           <div>
             <p className="font-body text-[9px] text-ch-muted/60 uppercase tracking-[0.3em] mb-1.5">Agregar sugerida</p>
             <div className="space-y-1">
@@ -135,6 +137,67 @@ export function NotasPanel({ cot, setCot }: { cot: Cotizacion; setCot: React.Dis
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+// Vigencia (lib/cotizacion-vigencia.ts): la última línea de NOTAS en el PDF y
+// en la vista del cliente. Días hábiles (15 por defecto) o una condición propia
+// que reemplaza la leyenda. Guarda con actualizarCotizacion (Ctrl+Z incluido).
+function VigenciaCampos({ cot, setCot }: { cot: Cotizacion; setCot: React.Dispatch<React.SetStateAction<Cotizacion>> }) {
+  const [dias, setDias] = useState(String(diasVigencia(cot.vigencia_dias_habiles)))
+  const [texto, setTexto] = useState(cot.vigencia_texto ?? '')
+
+  async function guardar(campos: Partial<Cotizacion>) {
+    try {
+      await actualizarCotizacion(cot.id, campos)
+      setCot(c => ({ ...c, ...campos }))
+    } catch (e) {
+      toastError(`No se pudo guardar la vigencia: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
+  function guardarDias(v: string) {
+    const n = Number(v)
+    if (!Number.isInteger(n) || n < 1 || n > VIGENCIA_DIAS_MAX) {
+      setDias(String(diasVigencia(cot.vigencia_dias_habiles)))
+      return
+    }
+    if (n !== diasVigencia(cot.vigencia_dias_habiles)) guardar({ vigencia_dias_habiles: n })
+  }
+
+  function guardarTexto(v: string) {
+    const limpio = v.trim() || null
+    if (limpio !== (cot.vigencia_texto ?? null)) guardar({ vigencia_texto: limpio })
+  }
+
+  const leyenda = leyendaVigencia(cot)
+
+  return (
+    <div className="border-t border-ch-border/30 pt-2 space-y-1.5">
+      <p className="font-body text-[9px] text-ch-muted/60 uppercase tracking-[0.3em]">Vigencia</p>
+      <div className={`flex items-center gap-2 ${texto.trim() ? 'opacity-40' : ''}`}>
+        <input
+          type="number"
+          min={1}
+          max={VIGENCIA_DIAS_MAX}
+          value={dias}
+          onChange={e => setDias(e.target.value)}
+          onBlur={e => guardarDias(e.target.value)}
+          className="w-14 bg-transparent border border-ch-border/40 text-ch-cream font-body text-xs px-2 py-1 focus:outline-none focus:border-ch-cream/60"
+        />
+        <span className="font-body text-[10px] text-ch-muted">días hábiles desde la emisión</span>
+      </div>
+      <input
+        value={texto}
+        onChange={e => setTexto(e.target.value)}
+        onBlur={e => guardarTexto(e.target.value)}
+        placeholder="Condición propia (reemplaza la leyenda)…"
+        className="w-full bg-transparent border border-ch-border/40 text-ch-cream font-body text-xs px-2 py-1 focus:outline-none focus:border-ch-cream/60 placeholder:text-ch-muted/40"
+      />
+      <p className="font-body text-[10px] text-ch-subtle leading-snug">
+        {leyenda ?? 'Aprobada / en producción / cerrada: no se muestra vigencia.'}
+      </p>
     </div>
   )
 }

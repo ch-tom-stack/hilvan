@@ -3,6 +3,7 @@ import { requireAgentToken } from '@/lib/agent-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { calcularMontoBruto, yearParaRetencion } from '@/lib/agent-gastos'
 import { registrarAccion } from '@/lib/agent-audit'
+import { errorSiYaEsInversion } from '@/lib/agent-inversiones-io'
 
 export const runtime = 'nodejs'
 
@@ -179,6 +180,17 @@ export async function POST(req: Request) {
         },
       })
     }
+  }
+
+  // ── 1b. Ningún documento que ya esté como inversión (CH-6) ────────────────
+  try {
+    const err = await errorSiYaEsInversion(
+      admin,
+      preparados.map((p, i) => ({ rut: p.insert.rut_emisor, folio: p.insert.folio, donde: `fila ${i}` })),
+    )
+    if (err) return NextResponse.json({ error: err }, { status: 409 })
+  } catch (e: any) {
+    return NextResponse.json({ error: e?.message ?? String(e) }, { status: 500 })
   }
 
   // ── 2. Insertar fila por fila, acumulando los creados ─────────────────────

@@ -15,6 +15,7 @@ import {
 } from '@/types'
 import { encabezadoCotizacion } from '@/lib/cotizaciones-encabezado'
 import { emisoraDe, numeroProveedorDe } from '@/lib/cotizacion-emisora'
+import { leyendaVigencia } from '@/lib/cotizacion-vigencia'
 
 interface Props {
   cotizacion: Cotizacion
@@ -24,6 +25,7 @@ interface Props {
 
 export default function VistaClienteCotizacion({ cotizacion, token, preview = false }: Props) {
   const [isPending, startTransition] = useTransition()
+  const vigencia = leyendaVigencia(cotizacion)
   const [comentario, setComentario] = useState('')
   const [respondido, setRespondido] = useState(
     cotizacion.estado === 'aprobada' || cotizacion.estado === 'rechazada'
@@ -185,15 +187,22 @@ export default function VistaClienteCotizacion({ cotizacion, token, preview = fa
           </div>
         </div>
 
-        {/* Notas al cliente */}
-        {cotizacion.notas_cliente && (
+        {/* Notas al cliente + vigencia (la misma línea que cierra NOTAS en el PDF) */}
+        {(cotizacion.notas_cliente || vigencia) && (
           <div className="bg-gray-50 border border-gray-200 rounded-[2px] p-4">
             <p className="text-xs font-sans font-semibold text-gray-500 uppercase tracking-wider mb-2">
               Notas
             </p>
-            <p className="text-sm font-sans text-gray-600 leading-relaxed whitespace-pre-wrap">
-              {cotizacion.notas_cliente}
-            </p>
+            {cotizacion.notas_cliente && (
+              <p className="text-sm font-sans text-gray-600 leading-relaxed whitespace-pre-wrap">
+                {cotizacion.notas_cliente}
+              </p>
+            )}
+            {vigencia && (
+              <p className="text-sm font-sans text-gray-600 leading-relaxed">
+                {vigencia}
+              </p>
+            )}
           </div>
         )}
 

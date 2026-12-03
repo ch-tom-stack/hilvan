@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from "next/server"
-import { renderToBuffer } from "@react-pdf/renderer"
-import path from "path"
-import fs from "fs"
 import { getCotizacion, getCotizacionPorToken } from "@/app/actions/cotizaciones"
 import { createClient } from "@/lib/supabase/server"
 import { contentDisposition } from "@/lib/archivos"
-import CotizacionPDF from "@/components/cotizaciones/CotizacionPDF"
-import { createElement } from "react"
+import { firmaPdfValida } from "@/lib/pdf-firma"
+import {
+  cargarCotizacionAdmin,
+  renderCotizacionPdf,
+  nombreArchivoCotizacion,
+} from "@/lib/cotizacion-pdf-io"
 
 export const maxDuration = 30
 
@@ -17,23 +18,31 @@ export async function GET(
   try {
     const { id } = await params
 
-    // Autorización: token correcto (acceso público del cliente) O sesión válida
-    // (descarga interna desde el dashboard). Sin ninguno → 401.
-    // NO altera la tabla cotizaciones: solo lee el token para compararlo.
-    const token = request.nextUrl.searchParams.get("token")
+    // Autorización, una de tres:
+    //  1. token del cliente (acceso público vía /cotizacion/[token]);
+    //  2. firma + vencimiento (link que entrega hilvan_cotizacion_pdf al agente,
+    //     sirve también para borradores; ver lib/pdf-firma.ts);
+    //  3. sesión válida (descarga interna desde el dashboard).
+    // Sin ninguno → 401. NO altera la tabla cotizaciones.
+    const sp = request.nextUrl.searchParams
+    const token = sp.get("token")
 
     let cotizacion = null
 
     if (token) {
-      // El token es el secreto que el cliente ya posee vía /cotizacion/[token].
       // getCotizacionPorToken valida y carga con admin client (el visitante
       // anónimo no pasa las políticas RLS). Verificar que el id coincide.
       const porToken = await getCotizacionPorToken(token)
       if (porToken && porToken.id === id) cotizacion = porToken
     }
 
+    if (!cotizacion && firmaPdfValida(id, sp.get("exp"), sp.get("firma"))) {
+      cotizacion = await cargarCotizacionAdmin(id)
+      if (!cotizacion) return new NextResponse("Cotización no encontrada", { status: 404 })
+    }
+
     if (!cotizacion) {
-      // Sin token válido: exigir sesión autenticada (descarga interna).
+      // Sin token ni firma válidos: exigir sesión autenticada (descarga interna).
       const supabase = await createClient()
       const { data: { user } } = await supabase.auth.getUser()
       if (!user) return new NextResponse("No autorizado", { status: 401 })
@@ -44,29 +53,16 @@ export async function GET(
       return new NextResponse("Cotización no encontrada", { status: 404 })
     }
 
-    const logoFilePath = path.join(process.cwd(), "public/logos/logo-pdf.png")
-    const logoBuffer = fs.readFileSync(logoFilePath)
-    const logoBase64 = `data:image/png;base64,${logoBuffer.toString("base64")}`
+    const pdf = await renderCotizacionPdf(cotizacion)
 
-    const buffer = await renderToBuffer(
-      createElement(CotizacionPDF, { cotizacion, logoSrc: logoBase64 }) as any
-    )
-
-    const numVisible = cotizacion.grupo?.numero_base ?? "cotizacion"
-    const titulo = (cotizacion.nombre ?? "").trim()
-    // Nombre legible: "CH-COT-005 - Aldo Boho - Plan Anual.pdf"
-    const base = (titulo ? `${numVisible} - ${titulo}` : numVisible)
-      .replace(/[\/\\:*?"<>|]/g, "") // caracteres inválidos en nombres de archivo
-      .replace(/\s+/g, " ")
-      .trim()
-    const filename = `${base}.pdf`
-
-    return new NextResponse(new Uint8Array(buffer), {
+    return new NextResponse(pdf as BodyInit, {
       status: 200,
       headers: {
         "Content-Type": "application/pdf",
-        "Content-Disposition": contentDisposition("attachment", filename, "cotizacion.pdf"),
-        "Content-Length": buffer.length.toString(),
+        // Nombre legible: "CH-2026-142 v1-B - Título.pdf"
+        "Content-Disposition": contentDisposition("attachment", nombreArchivoCotizacion(cotizacion), "cotizacion.pdf"),
+        "Content-Length": pdf.length.toString(),
+        "Cache-Control": "no-store",
       },
     })
   } catch (error: any) {

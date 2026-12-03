@@ -13,6 +13,7 @@ import type {
 import { numeroCotizacion } from '@/types'
 import { autoCrearProyectoDesdeAprobacion } from '@/app/actions/clientes'
 import { porOrden } from '@/lib/orden'
+import { vigenciaDe } from '@/lib/cotizacion-vigencia'
 import { etiquetaEncabezado } from '@/lib/cotizaciones-encabezado'
 import { registrar, capturar, opInsert, opUpdate, opDelete, type Fila, type Op } from '@/lib/historial'
 import { bloqueosCotizacion, capturarArbolCotizacion, borrarCotizacion } from '@/lib/cotizaciones-eliminar'
@@ -125,6 +126,7 @@ export async function getCotizacionesGrupos(q?: string, estado?: string, etiquet
       proyecto:proyectos(*),
       cotizaciones(
         id, version, variante, nombre, estado, updated_at, created_by,
+        created_at, fecha_envio, vigencia_dias_habiles, vigencia_texto,
         cliente_nombre_libre, cliente_final, agencia_nombre_libre,
         cliente:clientes!cliente_id(nombre, empresa), agencia:clientes!agencia_id(nombre, empresa)
       ),
@@ -398,6 +400,7 @@ export async function copiarCotizacion(
       descripcion: original.descripcion,
       notas_internas: original.notas_internas,
       notas_cliente: original.notas_cliente,
+      ...vigenciaDe(original),
       created_by: user.id,
     })
     .select('*, grupo:cotizacion_grupos(numero_base)')

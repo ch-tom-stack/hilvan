@@ -9,6 +9,7 @@
 // parseFloat + Number.isFinite (nunca parseInt); defaults sensatos por campo
 // faltante para paridad con una cotización creada por un usuario en la UI.
 
+import { normalizarVigenciaEntrada } from '@/lib/cotizacion-vigencia'
 import type { TipoItem, UnidadItem, TipoDescuento } from '@/types'
 import { tasaRetencionBoleta } from '@/lib/rendiciones-calc'
 
@@ -108,6 +109,10 @@ export interface CabeceraNormalizada {
   // true → cotización de archivo (importada, pre-Hilván): se marca es_archivo
   // en la DB para excluirla de métricas/pipeline.
   historica: boolean
+  // Vigencia (lib/cotizacion-vigencia.ts). undefined = no vino → la DB pone
+  // 15 días hábiles y sin texto propio.
+  vigencia_dias_habiles?: number
+  vigencia_texto?: string | null
 }
 
 export interface CotizacionNormalizada {
@@ -302,6 +307,9 @@ export function validarCotizacion(body: any): ResultadoValidacion {
   }
   const historica = boolConDefault(body.historica, false)
 
+  const vig = normalizarVigenciaEntrada(body)
+  if (!vig.ok) return { ok: false, error: vig.error }
+
   const cabecera: CabeceraNormalizada = {
     nombre,
     cliente_id,
@@ -321,6 +329,7 @@ export function validarCotizacion(body: any): ResultadoValidacion {
     numero_factura,
     serie,
     historica,
+    ...vig.cambios,
   }
 
   // Departamentos: opcionales. Si no vienen → usar los 8 por defecto.

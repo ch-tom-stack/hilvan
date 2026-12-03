@@ -74,7 +74,9 @@ export async function proxy(request: NextRequest) {
     pathname.startsWith('/api/cron/') ||
     pathname.match(/^\/rodaje\/[^/]+\/ver/) ||
     pathname.match(/^\/api\/rodaje\/[^/]+\/pdf/) ||
-    pathname.match(/^\/api\/cotizaciones\/[^/]+\/pdf/)
+    pathname.match(/^\/api\/cotizaciones\/[^/]+\/pdf/) ||
+    // Compaginado (portada + cotizaciones): el token no adivinable es la llave.
+    pathname.match(/^\/api\/compaginado\/[^/]+\/pdf$/)
   ) {
     if (user && pathname.startsWith('/login')) {
       return NextResponse.redirect(new URL('/dashboard', request.url))

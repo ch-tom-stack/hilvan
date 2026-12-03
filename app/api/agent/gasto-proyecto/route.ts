@@ -3,6 +3,7 @@ import { requireAgentToken } from '@/lib/agent-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { calcularMontoBruto, yearParaRetencion } from '@/lib/agent-gastos'
 import { registrarAccion } from '@/lib/agent-audit'
+import { errorSiYaEsInversion } from '@/lib/agent-inversiones-io'
 
 export const runtime = 'nodejs'
 
@@ -63,6 +64,16 @@ export async function POST(req: Request) {
   }
 
   const admin = createAdminClient()
+
+  // Un documento que ya está como inversión (CH-6) no se carga también como gasto.
+  if (folio) {
+    try {
+      const err = await errorSiYaEsInversion(admin, [{ rut: rut_emisor || null, folio: String(folio) }])
+      if (err) return NextResponse.json({ error: err }, { status: 409 })
+    } catch (e: any) {
+      return NextResponse.json({ error: e?.message ?? String(e) }, { status: 500 })
+    }
+  }
 
   // ── Resolver rendición ────────────────────────────────────────────────────
   let rendicionId: string = rendicion_id
