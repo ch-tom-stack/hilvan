@@ -3,7 +3,7 @@
 import { use, useEffect, useState, useCallback, useRef } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { EVENTO_HISTORIAL } from '@/components/ui/AtajosGlobales'
+import { EVENTO_ANTES_HISTORIAL, EVENTO_HISTORIAL, pedirHistorial, type DetalleAntesHistorial } from '@/components/ui/AtajosGlobales'
 import { guardarPortapapeles, leerPortapapeles, type Portapapeles } from '@/lib/portapapeles-cotizacion'
 import { getRodaje, actualizarEstadoRodaje, actualizarFichaRapida } from '@/app/actions/rodaje'
 import { toastError, toastOk } from '@/lib/toast'
@@ -28,7 +28,7 @@ import { getStickers } from '@/app/actions/rodaje-stickers'
 import type { RodajeSticker } from '@/types'
 import { momento } from '@/lib/momentos'
 import { obtenerClima } from '@/lib/clima'
-import { bloquesPendientes, columnasBloque, firmaBloque, firmas } from '@/lib/rodaje-plan-sync'
+import { bloquesPendientes, columnasBloque, esTemporal, firmaBloque, firmas, subirTodo } from '@/lib/rodaje-plan-sync'
 
 // ─── Constantes ───────────────────────────────────────────────────────────────
 
@@ -63,11 +63,6 @@ export default function RodajeCentroControl({ params }: { params: Promise<{ id: 
   const [creando, setCreando] = useState(false)
   const [vistaTimeline, setVistaTimeline] = useState(false)
 
-  // Undo/Redo LOCAL (ediciones en memoria, antes del autoguardado). Lo que ya
-  // se guardó lo deshace el historial global (Ctrl+Z en AtajosGlobales): este
-  // handler solo toma el atajo cuando tiene algo en memoria, si no lo deja pasar.
-  const [historia, setHistoria] = useState<RodajeBloque[][]>([])
-  const [historiaIdx, setHistoriaIdx] = useState(-1)
   const [bloqueSel, setBloqueSel] = useState<string | null>(null)
 
   const autoSaveRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -80,9 +75,8 @@ export default function RodajeCentroControl({ params }: { params: Promise<{ id: 
   const guardadasRef = useRef<Map<string, string>>(new Map()) // id → huella guardada
   const guardandoRef = useRef(false)
   const otraVueltaRef = useRef(false)
-  const guardarRef = useRef<() => Promise<void>>(async () => {})
+  const guardarRef = useRef<() => Promise<boolean>>(async () => true)
   const temporalesBorradosRef = useRef<Set<string>>(new Set())
-  const ultimaEdicionRef = useRef(0)
 
   // Sol y clima salen de la fecha y las coordenadas de la locación principal:
   // se recalculan cada vez que cambia alguna.
@@ -118,8 +112,6 @@ export default function RodajeCentroControl({ params }: { params: Promise<{ id: 
     guardadasRef.current = firmas(b)
     setStickers(sk)
     setLocaciones(l)
-    setHistoria([b])
-    setHistoriaIdx(0)
 
     calcularSolYClima(r)
   }, [id, calcularSolYClima])
@@ -149,11 +141,12 @@ export default function RodajeCentroControl({ params }: { params: Promise<{ id: 
 
   // Sube lo pendiente. Nunca dos guardados a la vez: si llega otro pedido
   // mientras uno viaja, se hace una vuelta más al terminar con lo que quede.
-  const guardarPendientes = useCallback(async () => {
+  // Devuelve false solo si el servidor rechazó el guardado.
+  const guardarPendientes = useCallback(async (): Promise<boolean> => {
     if (autoSaveRef.current) { clearTimeout(autoSaveRef.current); autoSaveRef.current = null }
-    if (guardandoRef.current) { otraVueltaRef.current = true; return }
+    if (guardandoRef.current) { otraVueltaRef.current = true; return true }
     const cambiados = bloquesPendientes(bloquesRef.current, guardadasRef.current)
-    if (cambiados.length === 0) { setCambiosSinGuardar(false); return }
+    if (cambiados.length === 0) { setCambiosSinGuardar(false); return true }
 
     guardandoRef.current = true
     setGuardando(true)
@@ -176,11 +169,27 @@ export default function RodajeCentroControl({ params }: { params: Promise<{ id: 
       }
       otraVueltaRef.current = false
     }
+    return ok
   }, [id, programarAutoSave])
 
   useEffect(() => { guardarRef.current = guardarPendientes }, [guardarPendientes])
 
   const guardarAhora = () => { void guardarPendientes() }
+
+  // Ctrl+Z con algo sin guardar: primero se sube (y queda en el historial) y
+  // después se deshace. Así hay UNA sola pila: deshacer quita lo último que se
+  // hizo, esté o no guardado, y nunca un paso de más.
+  useEffect(() => {
+    const onAntes = (e: Event) => {
+      (e as CustomEvent<DetalleAntesHistorial>).detail.esperar(subirTodo({
+        ocupado: () => guardandoRef.current || bloquesRef.current.some(b => esTemporal(b.id)),
+        pendientes: () => bloquesPendientes(bloquesRef.current, guardadasRef.current).length > 0,
+        guardar: () => guardarRef.current(),
+      }))
+    }
+    window.addEventListener(EVENTO_ANTES_HISTORIAL, onAntes)
+    return () => window.removeEventListener(EVENTO_ANTES_HISTORIAL, onAntes)
+  }, [])
 
   // Al cambiar de pestaña o minimizar, sube lo pendiente sin esperar.
   useEffect(() => {
@@ -200,19 +209,8 @@ export default function RodajeCentroControl({ params }: { params: Promise<{ id: 
   const actualizarBloques = useCallback((nuevos: RodajeBloque[]) => {
     setBloques(nuevos)
     setCambiosSinGuardar(true)
-    // Historial local: las ediciones seguidas (tipear una palabra) son UN paso de
-    // deshacer, no uno por letra. Corta el futuro si se estaba deshaciendo.
-    const ahora = Date.now()
-    const agrupar = ahora - ultimaEdicionRef.current < 800
-    ultimaEdicionRef.current = ahora
-    setHistoria(prev => {
-      const cortado = prev.slice(0, historiaIdx + 1)
-      if (agrupar && cortado.length > 1) return [...cortado.slice(0, -1), nuevos]
-      return [...cortado, nuevos].slice(-50) // max 50 estados
-    })
-    if (!agrupar) setHistoriaIdx(prev => Math.min(prev + 1, 49))
     programarAutoSave()
-  }, [historiaIdx, programarAutoSave])
+  }, [programarAutoSave])
 
   // Crea un bloque al instante en pantalla (id temporal) y lo da de alta en el
   // servidor por detrás. Si se editó mientras tanto, esas ediciones se conservan:
@@ -275,13 +273,11 @@ export default function RodajeCentroControl({ params }: { params: Promise<{ id: 
       guardadasRef.current.set(realBloque.id, firmaBloque(realBloque))
       const conId = (b: RodajeBloque) => (b.id === tempId ? { ...b, id: realBloque.id, created_at: realBloque.created_at, updated_at: realBloque.updated_at } : b)
       setBloques(prev => prev.map(conId))
-      setHistoria(prev => prev.map(snap => snap.map(conId)))
       setBloqueSel(sel => (sel === tempId ? realBloque.id : sel))
       programarAutoSave()
     }).catch(e => {
       toastError(e instanceof Error ? e.message : 'No se pudo crear el bloque')
       setBloques(prev => prev.filter(b => b.id !== tempId))
-      setHistoria(prev => prev.map(snap => snap.filter(b => b.id !== tempId)))
     })
     return tempId
   }
@@ -295,26 +291,15 @@ export default function RodajeCentroControl({ params }: { params: Promise<{ id: 
     toastOk(`Pegado «${datos.titulo}»`)
   }
 
-  // Keyboard: Cmd+Z / Ctrl+Z undo, Cmd+Shift+Z / Ctrl+Y redo (local, en memoria).
-  // Si no hay nada local que deshacer/rehacer, NO se detiene el evento y lo
-  // toma el historial global (lo ya guardado: bloques borrados, equipo, etc.).
+  // Teclado: copiar / pegar bloques. Ctrl+Z y Ctrl+Shift+Z son del historial
+  // global (AtajosGlobales), que antes de deshacer pide subir lo pendiente.
   useEffect(() => {
     const enCampo = () => { const t = document.activeElement?.tagName; return t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT' || (document.activeElement as HTMLElement | null)?.isContentEditable }
     const handler = (e: KeyboardEvent) => {
       const meta = e.metaKey || e.ctrlKey
       if (!meta || enCampo()) return
       const k = e.key.toLowerCase()
-      if (k === 'z' && !e.shiftKey) {
-        if (historiaIdx <= 0) return
-        e.preventDefault(); e.stopImmediatePropagation()
-        const newIdx = historiaIdx - 1
-        setBloques(historia[newIdx]); setHistoriaIdx(newIdx); setCambiosSinGuardar(true); programarAutoSave()
-      } else if ((k === 'z' && e.shiftKey) || k === 'y') {
-        if (historiaIdx >= historia.length - 1) return
-        e.preventDefault(); e.stopImmediatePropagation()
-        const newIdx = historiaIdx + 1
-        setBloques(historia[newIdx]); setHistoriaIdx(newIdx); setCambiosSinGuardar(true); programarAutoSave()
-      } else if (k === 'c' && bloqueSel) {
+      if (k === 'c' && bloqueSel) {
         const b = bloquesRef.current.find(x => x.id === bloqueSel)
         if (!b) return
         e.preventDefault()
@@ -463,8 +448,6 @@ export default function RodajeCentroControl({ params }: { params: Promise<{ id: 
   const equipo: RodajeEquipoTecnico[] = rodaje.equipo_tecnico || []
   const callGeneral = cascada[0]?.inicio_min
   const locacionPrincipal = locaciones.find(l => l.es_principal) || locaciones[0]
-  const puedeUndo = historiaIdx > 0
-  const puedeRedo = historiaIdx < historia.length - 1
 
   const fecha = rodaje.fecha
     ? parseFechaLocal(rodaje.fecha).toLocaleDateString('es-CL', {
@@ -513,28 +496,14 @@ export default function RodajeCentroControl({ params }: { params: Promise<{ id: 
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
-              {/* Undo/Redo */}
+              {/* Deshacer / rehacer: el mismo historial que Ctrl+Z */}
               <div className="flex gap-1 border border-ch-border rounded-[2px]">
-                <button onClick={() => {
-                  if (!puedeUndo) return
-                  const newIdx = historiaIdx - 1
-                  setBloques(historia[newIdx])
-                  setHistoriaIdx(newIdx)
-                  setCambiosSinGuardar(true)
-                  programarAutoSave()
-                }} disabled={!puedeUndo} title="Deshacer (⌘Z)"
-                  className="text-xs px-2 py-1 text-ch-subtle hover:text-ch-muted disabled:opacity-30 transition-colors ch-press">
+                <button onClick={() => pedirHistorial('deshacer')} title="Deshacer (⌘Z)"
+                  className="text-xs px-2 py-1 text-ch-subtle hover:text-ch-muted transition-colors ch-press">
                   ↩
                 </button>
-                <button onClick={() => {
-                  if (!puedeRedo) return
-                  const newIdx = historiaIdx + 1
-                  setBloques(historia[newIdx])
-                  setHistoriaIdx(newIdx)
-                  setCambiosSinGuardar(true)
-                  programarAutoSave()
-                }} disabled={!puedeRedo} title="Rehacer (⌘⇧Z)"
-                  className="text-xs px-2 py-1 text-ch-subtle hover:text-ch-muted disabled:opacity-30 transition-colors border-l border-ch-border ch-press">
+                <button onClick={() => pedirHistorial('rehacer')} title="Rehacer (⌘⇧Z)"
+                  className="text-xs px-2 py-1 text-ch-subtle hover:text-ch-muted transition-colors border-l border-ch-border ch-press">
                   ↪
                 </button>
               </div>

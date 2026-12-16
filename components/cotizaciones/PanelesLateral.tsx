@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { actualizarCotizacion } from '@/app/actions/cotizaciones'
 import type { Cotizacion } from '@/types'
 import { encabezadoCotizacion } from '@/lib/cotizaciones-encabezado'
-import { toastError } from '@/lib/toast'
+import { useCampoGuardado } from './useCampoGuardado'
 import { leyendaVigencia, diasVigencia, VIGENCIA_DIAS_MAX } from '@/lib/cotizacion-vigencia'
 
 // ─── ENCARGO PANEL ───────────────────────────────────────────────────────────
@@ -22,9 +22,14 @@ export function EncargoPanel({ cot, setCot }: { cot: Cotizacion; setCot: React.D
   const iCls = 'w-full bg-transparent border-b border-ch-border/40 text-ch-cream font-body text-xs px-0 py-1 focus:outline-none focus:border-ch-cream/60 transition-colors placeholder:text-ch-muted/40'
   const lCls = 'font-body text-[9px] text-ch-muted uppercase tracking-[0.3em] block mt-2 mb-0.5'
 
-  async function save(field: string, value: string) {
+  async function save(field: 'solicita' | 'medios' | 'referencia' | 'descripcion', value: string) {
     await actualizarCotizacion(cot.id, { [field]: value || null } as any)
+    setCot(c => ({ ...c, [field]: value || undefined }))
   }
+  const solicita = useCampoGuardado(cot.solicita ?? '', v => save('solicita', v))
+  const medios = useCampoGuardado(cot.medios ?? '', v => save('medios', v))
+  const referencia = useCampoGuardado(cot.referencia ?? '', v => save('referencia', v))
+  const descripcion = useCampoGuardado(cot.descripcion ?? '', v => save('descripcion', v))
 
   // Encabezado: CLIENTE (la marca) y AGENCIA (intermediaria, opcional), como texto
   // libre. Editar cualquiera suelta el vínculo formal heredado (típico al copiar
@@ -55,7 +60,7 @@ export function EncargoPanel({ cot, setCot }: { cot: Cotizacion; setCot: React.D
       {open && (
         <div>
           <label className={lCls}>Solicita</label>
-          <input defaultValue={cot.solicita ?? ''} onBlur={e => save('solicita', e.target.value)}
+          <input {...solicita.campo}
             placeholder="Nombre o contacto" className={iCls} />
 
           <label className={lCls}>Cliente</label>
@@ -71,15 +76,15 @@ export function EncargoPanel({ cot, setCot }: { cot: Cotizacion; setCot: React.D
             placeholder="Agencia o productora que intermedia" className={iCls} />
 
           <label className={lCls}>Medios</label>
-          <input defaultValue={cot.medios ?? ''} onBlur={e => save('medios', e.target.value)}
+          <input {...medios.campo}
             placeholder="Digitales, TV, Cine…" className={iCls} />
 
           <label className={lCls}>Referencia</label>
-          <input defaultValue={cot.referencia ?? ''} onBlur={e => save('referencia', e.target.value)}
+          <input {...referencia.campo}
             placeholder="Briefing, link, documento…" className={iCls} />
 
           <label className={lCls}>Descripción</label>
-          <textarea defaultValue={cot.descripcion ?? ''} onBlur={e => save('descripcion', e.target.value)}
+          <textarea {...descripcion.campo}
             rows={2} placeholder="Descripción del proyecto…"
             className={`${iCls} resize-none`} />
         </div>
@@ -92,17 +97,14 @@ export function EncargoPanel({ cot, setCot }: { cot: Cotizacion; setCot: React.D
 
 export function NotasPanel({ cot, setCot }: { cot: Cotizacion; setCot: React.Dispatch<React.SetStateAction<Cotizacion>> }) {
   const [open, setOpen] = useState(false)
-  const [texto, setTexto] = useState(cot.notas_cliente ?? '')
-
-  async function guardar(val: string) {
-    setTexto(val)
+  const { texto, confirmar, campo } = useCampoGuardado(cot.notas_cliente ?? '', async val => {
     await actualizarCotizacion(cot.id, { notas_cliente: val || null } as any)
     setCot(c => ({ ...c, notas_cliente: val || undefined }))
-  }
+  })
 
   function agregarSugerida(nota: string) {
     const nuevo = texto ? `${texto.trimEnd()}\n${nota}` : nota
-    guardar(nuevo)
+    void confirmar(nuevo)
   }
 
   return (
@@ -116,9 +118,7 @@ export function NotasPanel({ cot, setCot }: { cot: Cotizacion; setCot: React.Dis
       {open && (
         <div className="space-y-2">
           <textarea
-            value={texto}
-            onChange={e => setTexto(e.target.value)}
-            onBlur={e => guardar(e.target.value)}
+            {...campo}
             rows={4}
             placeholder="Condiciones, aclaraciones…"
             className="w-full bg-transparent border border-ch-border/40 text-ch-cream font-body text-xs px-2 py-1.5 focus:outline-none focus:border-ch-cream/60 transition-colors placeholder:text-ch-muted/40 resize-none"
@@ -145,31 +145,21 @@ export function NotasPanel({ cot, setCot }: { cot: Cotizacion; setCot: React.Dis
 // en la vista del cliente. Días hábiles (15 por defecto) o una condición propia
 // que reemplaza la leyenda. Guarda con actualizarCotizacion (Ctrl+Z incluido).
 function VigenciaCampos({ cot, setCot }: { cot: Cotizacion; setCot: React.Dispatch<React.SetStateAction<Cotizacion>> }) {
-  const [dias, setDias] = useState(String(diasVigencia(cot.vigencia_dias_habiles)))
-  const [texto, setTexto] = useState(cot.vigencia_texto ?? '')
-
   async function guardar(campos: Partial<Cotizacion>) {
-    try {
-      await actualizarCotizacion(cot.id, campos)
-      setCot(c => ({ ...c, ...campos }))
-    } catch (e) {
-      toastError(`No se pudo guardar la vigencia: ${e instanceof Error ? e.message : String(e)}`)
-    }
+    await actualizarCotizacion(cot.id, campos)
+    setCot(c => ({ ...c, ...campos }))
   }
-
-  function guardarDias(v: string) {
-    const n = Number(v)
-    if (!Number.isInteger(n) || n < 1 || n > VIGENCIA_DIAS_MAX) {
-      setDias(String(diasVigencia(cot.vigencia_dias_habiles)))
-      return
-    }
-    if (n !== diasVigencia(cot.vigencia_dias_habiles)) guardar({ vigencia_dias_habiles: n })
-  }
-
-  function guardarTexto(v: string) {
-    const limpio = v.trim() || null
-    if (limpio !== (cot.vigencia_texto ?? null)) guardar({ vigencia_texto: limpio })
-  }
+  const diasActual = String(diasVigencia(cot.vigencia_dias_habiles))
+  const dias = useCampoGuardado(
+    diasActual,
+    v => guardar({ vigencia_dias_habiles: Number(v) }),
+    v => {
+      const n = Number(v)
+      return Number.isInteger(n) && n >= 1 && n <= VIGENCIA_DIAS_MAX ? String(n) : diasActual
+    },
+  )
+  const condicion = useCampoGuardado(cot.vigencia_texto ?? '', v => guardar({ vigencia_texto: v || null }), v => v.trim())
+  const texto = condicion.texto
 
   const leyenda = leyendaVigencia(cot)
 
@@ -181,17 +171,13 @@ function VigenciaCampos({ cot, setCot }: { cot: Cotizacion; setCot: React.Dispat
           type="number"
           min={1}
           max={VIGENCIA_DIAS_MAX}
-          value={dias}
-          onChange={e => setDias(e.target.value)}
-          onBlur={e => guardarDias(e.target.value)}
+          {...dias.campo}
           className="w-14 bg-transparent border border-ch-border/40 text-ch-cream font-body text-xs px-2 py-1 focus:outline-none focus:border-ch-cream/60"
         />
         <span className="font-body text-[10px] text-ch-muted">días hábiles desde la emisión</span>
       </div>
       <input
-        value={texto}
-        onChange={e => setTexto(e.target.value)}
-        onBlur={e => guardarTexto(e.target.value)}
+        {...condicion.campo}
         placeholder="Condición propia (reemplaza la leyenda)…"
         className="w-full bg-transparent border border-ch-border/40 text-ch-cream font-body text-xs px-2 py-1 focus:outline-none focus:border-ch-cream/60 placeholder:text-ch-muted/40"
       />

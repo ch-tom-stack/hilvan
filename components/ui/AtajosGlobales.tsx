@@ -8,6 +8,21 @@ import { toast, toastError } from '@/lib/toast'
 /** Nombre del evento que se dispara tras deshacer/rehacer: las pantallas con estado propio recargan. */
 export const EVENTO_HISTORIAL = 'hilvan:historial'
 
+/**
+ * Se dispara ANTES de deshacer/rehacer. Una pantalla con autoguardado responde
+ * `detail.esperar(promesa)`: se deshace recién cuando lo pendiente ya está en la
+ * base (y en el historial). Si la promesa da false, no se deshace nada.
+ */
+export const EVENTO_ANTES_HISTORIAL = 'hilvan:antes-historial'
+export type DetalleAntesHistorial = { esperar: (p: Promise<boolean>) => void }
+
+const EVENTO_PEDIR_HISTORIAL = 'hilvan:pedir-historial'
+
+/** Para botones ↩ ↪: lo mismo que el atajo de teclado. */
+export function pedirHistorial(sentido: 'deshacer' | 'rehacer') {
+  window.dispatchEvent(new CustomEvent(EVENTO_PEDIR_HISTORIAL, { detail: sentido }))
+}
+
 function enCampoDeTexto(): boolean {
   const el = document.activeElement as HTMLElement | null
   if (!el) return false
@@ -32,6 +47,13 @@ export default function AtajosGlobales() {
       if (ocupado.current) return
       ocupado.current = true
       try {
+        const esperas: Promise<boolean>[] = []
+        const detail: DetalleAntesHistorial = { esperar: p => { esperas.push(p) } }
+        window.dispatchEvent(new CustomEvent(EVENTO_ANTES_HISTORIAL, { detail }))
+        if ((await Promise.all(esperas)).includes(false)) {
+          toastError(`No se pudo guardar lo último: no se ${sentido === 'deshacer' ? 'deshizo' : 'rehízo'} nada`)
+          return
+        }
         const r = sentido === 'deshacer' ? await deshacer(pathname) : await rehacer(pathname)
         if (!r.ok) {
           if (r.nada) toast(r.error, { duration: 1500 })
@@ -59,8 +81,13 @@ export default function AtajosGlobales() {
       e.preventDefault()
       void correr(k === 'y' || e.shiftKey ? 'rehacer' : 'deshacer')
     }
+    const onPedido = (e: Event) => { void correr((e as CustomEvent<'deshacer' | 'rehacer'>).detail) }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener(EVENTO_PEDIR_HISTORIAL, onPedido)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener(EVENTO_PEDIR_HISTORIAL, onPedido)
+    }
   }, [pathname, router])
 
   return null

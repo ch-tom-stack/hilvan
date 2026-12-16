@@ -43,3 +43,25 @@ export function bloquesPendientes(bloques: RodajeBloque[], guardadas: Map<string
 export function firmas(bloques: RodajeBloque[]): Map<string, string> {
   return new Map(bloques.filter(b => !esTemporal(b.id)).map(b => [b.id, firmaBloque(b)]))
 }
+
+/**
+ * Espera a que no quede nada por subir: ni un guardado en vuelo, ni un bloque
+ * que el servidor aún no da de alta, ni ediciones sin guardar. La usa Ctrl+Z,
+ * para que lo último editado ya esté en el historial al deshacer.
+ * Devuelve false si un guardado falla o si se pasa del límite.
+ */
+export async function subirTodo(o: {
+  ocupado: () => boolean
+  pendientes: () => boolean
+  guardar: () => Promise<boolean>
+  pausaMs?: number
+  limiteMs?: number
+}): Promise<boolean> {
+  const hasta = Date.now() + (o.limiteMs ?? 10_000)
+  while (Date.now() < hasta) {
+    if (o.ocupado()) await new Promise(r => setTimeout(r, o.pausaMs ?? 40))
+    else if (!o.pendientes()) return true
+    else if (!(await o.guardar())) return false
+  }
+  return false
+}
