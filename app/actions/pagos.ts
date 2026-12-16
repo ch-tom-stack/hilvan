@@ -60,7 +60,7 @@ export async function crearLoteMasivo(pedido: PedidoLote): Promise<{ id?: string
   const prep = await prepararLote(admin, pedido, await _getNomina())
   const r = await crearLote(admin, prep, u.nombre, pedido.notas)
   if ('error' in r) return { error: r.error, rechazados: prep.rechazados }
-  await registrar(admin, u.id, {
+  await registrar(u.id, {
     ruta: RUTA, modulo: 'financiero', descripcion: `Crear lote "${prep.nombre}" (${r.items.length} pagos)`,
     ops: [opInsert('pagos_lotes', [r.lote as Fila]), opInsert('pagos_lote_items', r.items as Fila[])],
   })
@@ -77,7 +77,7 @@ async function editarItem(itemId: string, cambios: Record<string, unknown>, desc
   const { error } = await admin.from('pagos_lote_items').update(cambios).eq('id', itemId)
   if (error) return { error: error.message }
   const despues = await capturar(admin, 'pagos_lote_items', { col: 'id', valor: itemId })
-  await registrar(admin, u.id, { ruta: RUTA, modulo: 'financiero', descripcion, ops: [opUpdate('pagos_lote_items', antes, despues)] })
+  await registrar(u.id, { ruta: RUTA, modulo: 'financiero', descripcion, ops: [opUpdate('pagos_lote_items', antes, despues)] })
   revalidatePath(RUTA)
   return {}
 }
@@ -130,7 +130,7 @@ export async function agregarPagoLibre(loteId: string, datos: { rut: string; mon
     email: it.email, monto: it.monto, glosa: it.glosa, origen_tabla: 'libre', colaborador_id: it.colaborador_id,
   }).select('*').single()
   if (error) return { error: error.message }
-  await registrar(admin, u.id, { ruta: RUTA, modulo: 'financiero', descripcion: `Agregar pago a ${it.nombre || it.rut}`, ops: [opInsert('pagos_lote_items', [data as Fila])] })
+  await registrar(u.id, { ruta: RUTA, modulo: 'financiero', descripcion: `Agregar pago a ${it.nombre || it.rut}`, ops: [opInsert('pagos_lote_items', [data as Fila])] })
   revalidatePath(RUTA)
   return {}
 }
@@ -146,7 +146,7 @@ export async function eliminarLoteMasivo(loteId: string): Promise<{ error?: stri
   if (items.some(i => i.estado === 'pagado')) return { error: 'El lote tiene pagos que ya llegaron al banco: anula los pendientes en vez de borrarlo' }
   const { error } = await admin.from('pagos_lotes').delete().eq('id', loteId)
   if (error) return { error: error.message }
-  await registrar(admin, u.id, { ruta: RUTA, modulo: 'financiero', descripcion: `Borrar lote "${lote[0].nombre}"`, ops: [opDelete([{ tabla: 'pagos_lotes', filas: lote }, { tabla: 'pagos_lote_items', filas: items }])] })
+  await registrar(u.id, { ruta: RUTA, modulo: 'financiero', descripcion: `Borrar lote "${lote[0].nombre}"`, ops: [opDelete([{ tabla: 'pagos_lotes', filas: lote }, { tabla: 'pagos_lote_items', filas: items }])] })
   revalidatePath(RUTA)
   return {}
 }

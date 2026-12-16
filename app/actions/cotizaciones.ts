@@ -23,7 +23,7 @@ import { bloqueosCotizacion, capturarArbolCotizacion, borrarCotizacion } from '@
 // atrás. Nunca lanza: si el historial falla, la acción ya se hizo.
 async function historial(supabase: Awaited<ReturnType<typeof createClient>>, cotizacion_id: string, descripcion: string, ops: (Op | null)[]) {
   const { data: { user } } = await supabase.auth.getUser()
-  await registrar(supabase, user?.id, { ruta: `/cotizaciones/${cotizacion_id}`, modulo: 'cotizaciones', descripcion, ops })
+  await registrar(user?.id, { ruta: `/cotizaciones/${cotizacion_id}`, modulo: 'cotizaciones', descripcion, ops })
 }
 const corto = (s: unknown, n = 40) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
 
@@ -934,7 +934,7 @@ export async function eliminarCotizacion(id: string): Promise<{ numero: string |
   const etiqueta = `${arbol.numero ?? ''}${arbol.version > 1 ? ` v${arbol.version}` : ''}${arbol.variante ? ` ${arbol.variante}` : ''}`.trim()
   // Ruta del LISTADO, no de la cotización: la página ya no existe y Ctrl+Z se
   // hace desde /cotizaciones.
-  await registrar(supabase, user.id, { ruta: '/cotizaciones', modulo: 'cotizaciones', descripcion: `Eliminar cotización ${etiqueta} (${arbol.items} ítems)`, ops: [arbol.op] })
+  await registrar(user.id, { ruta: '/cotizaciones', modulo: 'cotizaciones', descripcion: `Eliminar cotización ${etiqueta} (${arbol.items} ítems)`, ops: [arbol.op] })
   revalidatePath('/cotizaciones')
   return { numero: arbol.numero }
 }

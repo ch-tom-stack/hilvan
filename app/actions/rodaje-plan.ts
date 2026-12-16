@@ -9,7 +9,7 @@ import { COLUMNAS_BLOQUE, type ColumnaBloque } from '@/lib/rodaje-plan-sync'
 // ── Historial (Ctrl+Z) ───────────────────────────────────────────────────────
 async function historial(supabase: Awaited<ReturnType<typeof createClient>>, rodajeId: string, descripcion: string, ops: (Op | null)[]) {
   const { data: { user } } = await supabase.auth.getUser()
-  await registrar(supabase, user?.id, { ruta: `/rodaje/${rodajeId}`, modulo: 'rodaje', descripcion, ops })
+  await registrar(user?.id, { ruta: `/rodaje/${rodajeId}`, modulo: 'rodaje', descripcion, ops })
 }
 const corto = (s: unknown, n = 40) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
 
@@ -255,7 +255,7 @@ export async function guardarBloques(
   // Una tanda de autoguardado = una acción del historial, solo si algo cambió de verdad.
   const op = opUpdate('rodaje_bloques', antes, despues)
   if (op && op.tipo === 'update') {
-    await registrar(supabase, user.id, {
+    await registrar(user.id, {
       ruta: `/rodaje/${rodajeId}`, modulo: 'rodaje',
       descripcion: `Editar plan (${op.cambios.length} bloque${op.cambios.length === 1 ? '' : 's'})`,
       ops: [op],
