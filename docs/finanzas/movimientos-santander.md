@@ -37,6 +37,13 @@ npm run cartolas:importar -- --dry      # ver qué entraría, sin enviar ni move
 npm run cartolas:importar               # importar ya, sin esperar a la tarea
 ```
 
+## El saldo
+
+Al importar una cartola `.tx1` o la cartola en línea de BancoEstado también se
+guarda su saldo de cierre (`saldos_bancarios`, origen `cartola`), aunque no traiga
+movimientos nuevos. Es el punto de partida del flujo de caja
+(`docs/finanzas/flujo-de-caja.md`). Los avisos por correo no traen saldo.
+
 ## No duplicar
 
 - Cartola: referencia `cartola <N°> L<línea>`. Una línea que ya entró por correo o a mano se reconoce por monto + tipo + misma fecha (si ambos traen RUT, el mismo), o hasta 3 días de diferencia con el mismo RUT. Lógica pura en `scripts/cartolas/lector.mjs`, tests en `tests/cartolas.test.ts`.

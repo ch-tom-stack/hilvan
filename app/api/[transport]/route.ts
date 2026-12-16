@@ -102,6 +102,12 @@ const ENTIDAD = z.object({
   nombre: z.string().optional().describe('solo proveedor: su nombre'),
 }).describe('a quién o a qué se refiere')
 
+// Campos comunes del flujo de caja.
+const CUENTA_CAJA = z.enum(['santander', 'bancoestado', 'eirl_cultural']).describe('santander y bancoestado = cuentas de la empresa; eirl_cultural = la EIRL Producciones Culturales, caja aparte')
+// Todo lo que escribe en el flujo de caja se llama dos veces.
+const CONFIRMAR = z.boolean().optional().describe('true SOLO después de que la persona dijo que sí. Sin esto no guarda: devuelve qué haría')
+const EN_DOS_PASOS = ' Llámala primero sin `confirmar`: no escribe y devuelve en `haria` qué va a guardar. Muéstraselo a la persona y, con su sí, repite con confirmar=true. No paga, no cobra y no cambia ninguna factura ni gasto: solo lo que el flujo de caja supone. Reversible con hilvan_deshacer.'
+
 // Lo lee cada operador al conectarse, antes de usar ninguna herramienta.
 const INSTRUCCIONES =
   'Hilván es la gestión interna de Casa Hiedra. Antes de listar un pendiente de pago o de proyecto, o de preguntarle algo a Tomás o Natalia, ' +
@@ -434,6 +440,8 @@ const baseHandler = createMcpHandler(
           ciudad: z.string().optional(),
           pais: z.string().optional(),
           notas: z.string().optional(),
+          plazo_pago_dias: z.number().int().min(0).max(365).nullable().optional()
+            .describe('a cuántos días paga sus facturas (lo usa el flujo de caja). Se aplica a todas las fichas con el mismo RUT. null = 30, el plazo general'),
         },
       },
       async (args, extra) => ok(await callAgent(extra as ToolExtra, 'POST', '/cliente-editar', args)),
@@ -1574,7 +1582,7 @@ const baseHandler = createMcpHandler(
       {
         title: 'Importar movimientos bancarios',
         description:
-          'Importa movimientos de tarjeta/cuenta (extracto). Recibe un array `movimientos`, cada uno con fecha (YYYY-MM-DD), monto (>0), tipo ("cargo"=salida | "abono"=entrada) y opcionalmente descripcion/fuente/referencia/aviso_texto. Si la fila viene de un correo de Santander, pasa el cuerpo del correo en aviso_texto: así se llena solo el directorio de cuentas (hilvan_cuentas_bancarias). Después de importar cierra los pagos de transferencias masivas que calzan (mismo RUT y monto) y deja su boleta pagada. Valida TODAS las filas antes de escribir; reversible en bloque con hilvan_deshacer. CONFIRMA con el usuario antes de llamar.',
+          'Importa movimientos de tarjeta/cuenta (extracto). Recibe un array `movimientos`, cada uno con fecha (YYYY-MM-DD), monto (>0), tipo ("cargo"=salida | "abono"=entrada) y opcionalmente descripcion/fuente/referencia/aviso_texto. Si la fila viene de un correo de Santander, pasa el cuerpo del correo en aviso_texto: así se llena solo el directorio de cuentas (hilvan_cuentas_bancarias). Después de importar cierra los pagos de transferencias masivas que calzan (mismo RUT y monto) y deja su boleta pagada. Si el extracto trae el saldo de la cuenta, mándalo en `saldos`: es el punto de partida del flujo de caja. Valida TODAS las filas antes de escribir; reversible en bloque con hilvan_deshacer. CONFIRMA con el usuario antes de llamar.',
         inputSchema: {
           movimientos: z
             .array(
@@ -1593,6 +1601,10 @@ const baseHandler = createMcpHandler(
             .array(z.object({ fecha: z.string().describe('YYYY-MM-DD'), texto: z.string() }))
             .optional()
             .describe('correos de Santander cuyo movimiento YA estaba en Hilván (no se importan): solo alimentan el directorio de cuentas'),
+          saldos: z
+            .array(z.object({ cuenta: CUENTA_CAJA, fecha: z.string().describe('YYYY-MM-DD al que corresponde el saldo'), saldo: z.number() }))
+            .optional()
+            .describe('saldos que trae la cartola. Solo lo que está escrito ahí, nunca uno calculado'),
         },
       },
       async (args, extra) =>
@@ -1662,7 +1674,7 @@ const baseHandler = createMcpHandler(
       {
         title: 'Conciliar movimiento',
         description:
-          'Cruza UN movimiento bancario con UNA o VARIAS obligaciones de Hilván y las MARCA PAGADAS, repartiendo el monto. Resuelve transferencias COMBINADAS (un movimiento paga varios gastos) y pagos PARCIALES (varias asignaciones/movimientos cubren una obligación). Cada asignación: match_tabla ("cotizaciones" = un abono/pago recibido; "rendicion_gastos"/"rendicion_mensual_gastos" = un cargo/gasto pagado; "gastos_fijos_cuotas" = cuota de crédito pagada), match_id (UUID de esa fila) y monto (parte del movimiento que paga esa obligación). Una obligación queda PAGADA solo cuando sus asignaciones cubren su total; si es parcial, queda registrada pero pendiente. La suma de asignaciones no puede exceder el monto del movimiento. Para el caso simple 1:1 puedes pasar asignaciones=[{match_tabla, match_id}] (sin monto = monto completo) o directamente match_tabla+match_id. Reversible con hilvan_deshacer. CONFIRMA con el usuario antes de llamar.',
+          'Cruza UN movimiento bancario con UNA o VARIAS obligaciones de Hilván y las MARCA PAGADAS, repartiendo el monto. Resuelve transferencias COMBINADAS (un movimiento paga varios gastos) y pagos PARCIALES (varias asignaciones/movimientos cubren una obligación). Una factura de proyecto cargada por el neto se cierra con el total con IVA de su documento en el SII. Cada asignación: match_tabla ("cotizaciones" = un abono/pago recibido; "rendicion_gastos"/"rendicion_mensual_gastos" = un cargo/gasto pagado; "gastos_fijos_cuotas" = cuota de crédito pagada; "flujo_caja_manual" = un movimiento manual planificado del flujo de caja que ya pasó por el banco), match_id (UUID de esa fila) y monto (parte del movimiento que paga esa obligación). Una obligación queda PAGADA solo cuando sus asignaciones cubren su total; si es parcial, queda registrada pero pendiente. La suma de asignaciones no puede exceder el monto del movimiento. Para el caso simple 1:1 puedes pasar asignaciones=[{match_tabla, match_id}] (sin monto = monto completo) o directamente match_tabla+match_id. Reversible con hilvan_deshacer. CONFIRMA con el usuario antes de llamar.',
         inputSchema: {
           movimiento_id: z.string().describe('UUID del movimiento bancario'),
           asignaciones: z
@@ -1673,6 +1685,7 @@ const baseHandler = createMcpHandler(
                   'rendicion_mensual_gastos',
                   'gastos_fijos_cuotas',
                   'cotizaciones',
+                  'flujo_caja_manual',
                 ]),
                 match_id: z.string().describe('UUID de la obligación'),
                 monto: z
@@ -1689,6 +1702,7 @@ const baseHandler = createMcpHandler(
               'rendicion_mensual_gastos',
               'gastos_fijos_cuotas',
               'cotizaciones',
+              'flujo_caja_manual',
             ])
             .optional()
             .describe('atajo 1:1 (alternativa a asignaciones)'),
@@ -1719,7 +1733,7 @@ const baseHandler = createMcpHandler(
       {
         title: 'Flujo de caja',
         description:
-          'Lista las entradas/salidas del flujo de caja manual (ingresos/gastos varios), incluidas las creadas al conciliar movimientos sin match. Filtra por periodo (YYYY-MM) y/o tipo (entrada|salida).',
+          'Lista las entradas/salidas MANUALES (ingresos/gastos varios): las creadas al conciliar movimientos sin match y las planificadas con hilvan_caja_movimiento_manual. Ya pasó si su estado es realizado o si trae fecha_pago; lo demás está por venir. Para saber cuánto hay y cuándo falta usa hilvan_caja_linea_tiempo. Filtra por periodo (YYYY-MM) y/o tipo (entrada|salida).',
         inputSchema: {
           periodo: z.string().optional().describe('YYYY-MM'),
           tipo: z.enum(['entrada', 'salida']).optional(),
@@ -1755,46 +1769,136 @@ const baseHandler = createMcpHandler(
     )
 
     server.registerTool(
+      'hilvan_caja_linea_tiempo',
+      {
+        title: 'Flujo de caja: línea de tiempo',
+        description:
+          'Responde "¿cuánta plata hay?", "¿nos alcanza?", "¿cuándo quedamos en rojo?" y "¿qué pasa si X paga más tarde?". SOLO LEE. Parte del último saldo conocido de los bancos (saldo_partida trae la fecha de cada cuenta y si está desactualizado: dilo siempre) y proyecta los movimientos futuros: facturas por cobrar con el plazo de cada cliente, cotizaciones por facturar, retenciones de factoring, facturas y boletas por pagar, sueldo, tarjeta, contador, impuestos, cuotas y movimientos manuales. ' +
+          'Las facturas van por el total con IVA; las boletas por el líquido, y su retención (15,25%) sale en el F29 del mes siguiente. Cada movimiento trae su `clave`, `estado` (confirmado, estimado o por confirmar), `por_que_esa_fecha` y sus avisos. `no_suman` son los que no tienen fecha creíble: menciónalos aparte, no los sumes. ' +
+          'Escenario: en `mover` pasa {clave: fecha} y en `excluir` una lista de claves; recalcula y devuelve `sin_escenario` para comparar, sin guardar nada. `solo_confirmado` (el peor caso) viene siempre: solo entra lo confirmado y sale todo. `por_revisar` es lo que el SII tiene y Hilván no. Si viene `aviso_saldo`, pide el saldo antes de afirmar que alcanza.' +
+          CON_DECISIONES + ' NUNCA des consejo de inversión.',
+        inputSchema: {
+          dias: z.number().int().min(1).max(365).optional().describe('horizonte, default 90'),
+          caja: z.enum(['empresa', 'cultural']).optional().describe("'empresa' (default) o 'cultural' = la EIRL Producciones Culturales, que va aparte"),
+          solo_confirmado: z.boolean().optional().describe('true = toda la respuesta en el peor caso'),
+          detalle: z.boolean().optional().describe('true = el saldo de todos los días, también los sin movimientos'),
+          escenario: z.object({
+            mover: z.record(z.string(), z.string()).optional().describe('{clave del movimiento: "YYYY-MM-DD"}'),
+            excluir: z.array(z.string()).optional().describe('claves de movimientos que se sacan'),
+          }).optional().describe('supuestos de prueba; no se guardan'),
+        },
+      },
+      async (args, extra) => ok(await callAgent(extra as ToolExtra, 'POST', '/caja', args)),
+    )
+
+    server.registerTool(
+      'hilvan_caja_fijar_fecha',
+      {
+        title: 'Flujo de caja: fijar fecha',
+        description:
+          'Guarda cuándo va a entrar o salir algo que ya está en el flujo de caja ("Republik paga la 191 el viernes 18"), y quién lo dijo. También reemplaza el monto estimado de un mes (sueldo, tarjeta, contador, Previred, F29) o marca ese mes como pagado con resuelto_el.' + EN_DOS_PASOS,
+        inputSchema: {
+          ref: z.string().describe('la `clave` que da hilvan_caja_linea_tiempo; también sirve el número de factura o de cotización (CH-2026-135) si no hay dudas'),
+          fecha: z.string().nullable().optional().describe('YYYY-MM-DD comprometida. null = vuelve a la fecha calculada'),
+          dicho_por: z.string().optional().describe('quién dio la fecha y por dónde, ej. "Natalia, por correo". Obligatorio al fijar una fecha'),
+          nota: z.string().nullable().optional(),
+          monto: z.number().min(0).nullable().optional().describe('solo recurrentes: el monto de ese mes. null = vuelve al estimado'),
+          estado: z.enum(['confirmado', 'estimado', 'por_confirmar']).nullable().optional().describe('default al fijar fecha: confirmado'),
+          resuelto_el: z.string().nullable().optional().describe('solo recurrentes: YYYY-MM-DD en que se pagó; deja de proyectarse. Lo demás se cierra con hilvan_conciliar'),
+          quitar: z.boolean().optional().describe('true = borra lo que se fijó a mano'),
+          confirmar: CONFIRMAR,
+        },
+      },
+      async (args, extra) => ok(await callAgent(extra as ToolExtra, 'POST', '/caja-guardar', { accion: 'fecha', ...args })),
+    )
+
+    server.registerTool(
+      'hilvan_caja_movimiento_manual',
+      {
+        title: 'Flujo de caja: movimiento manual',
+        description:
+          'Crea, edita o borra en el flujo de caja algo que va a entrar o salir y NO tiene documento (una indemnización, un reembolso, un acuerdo de palabra). Si tiene factura, boleta, cuota o cotización, no lo crees aquí: se contaría dos veces. Para editar o borrar pasa el id (la parte después de "manual:" en la clave). Cuando pase por el banco, ciérralo con hilvan_conciliar (match_tabla="flujo_caja_manual").' + EN_DOS_PASOS,
+        inputSchema: {
+          id: z.string().optional().describe('solo para editar o borrar'),
+          borrar: z.boolean().optional(),
+          tipo: z.enum(['entrada', 'salida']).optional(),
+          descripcion: z.string().optional(),
+          monto: z.number().positive().optional().describe('CLP, siempre positivo'),
+          fecha: z.string().nullable().optional().describe('YYYY-MM-DD; sin fecha queda anotado pero no suma'),
+          estado: z.enum(['confirmado', 'estimado', 'por_confirmar']).optional().describe('default: estimado'),
+          contraparte: z.string().nullable().optional().describe('a quién o de quién'),
+          numero: z.string().nullable().optional().describe('cotización relacionada, ej. CH-2026-135'),
+          repite_mensual: z.boolean().optional().describe('true = el mismo día de cada mes'),
+          repite_hasta: z.string().nullable().optional().describe('YYYY-MM-DD'),
+          nota: z.string().nullable().optional(),
+          dicho_por: z.string().nullable().optional(),
+          confirmar: CONFIRMAR,
+        },
+      },
+      async (args, extra) => ok(await callAgent(extra as ToolExtra, 'POST', '/caja-guardar', { accion: 'manual', ...args })),
+    )
+
+    server.registerTool(
+      'hilvan_caja_saldo',
+      {
+        title: 'Flujo de caja: saldo del banco',
+        description:
+          'Guarda el saldo que la persona ve en el banco, con su fecha: es el punto de partida del flujo de caja. Una cartola importada también lo guarda sola. Nunca pongas un saldo calculado por ti.' + EN_DOS_PASOS,
+        inputSchema: {
+          cuenta: CUENTA_CAJA,
+          saldo: z.number().optional().describe('CLP; negativo si usa la línea de crédito'),
+          fecha: z.string().optional().describe('YYYY-MM-DD, default hoy'),
+          nota: z.string().nullable().optional(),
+          dicho_por: z.string().nullable().optional(),
+          borrar: z.boolean().optional().describe('borra el saldo declarado de esa cuenta y fecha'),
+          confirmar: CONFIRMAR,
+        },
+      },
+      async (args, extra) => ok(await callAgent(extra as ToolExtra, 'POST', '/caja-guardar', { accion: 'saldo', ...args })),
+    )
+
+    server.registerTool(
+      'hilvan_factura_cedida',
+      {
+        title: 'Factura cedida a factoring',
+        description:
+          'Marca una factura como cedida a factoring (Fingo): deja de contar como por cobrar en todo Hilván y solo queda por entrar la retención que el factoring devuelve. Cuando esa retención llega, pasa retencion_recibida_el.' + EN_DOS_PASOS,
+        inputSchema: {
+          factura: z.string().describe('número de la factura'),
+          rut: z.string().optional().describe('RUT de quien la recibió, si el número no basta'),
+          cesionario: z.string().optional().describe('el factoring, ej. Fingo'),
+          fecha_cesion: z.string().nullable().optional().describe('YYYY-MM-DD'),
+          monto_recibido: z.number().nullable().optional().describe('lo que adelantó el factoring'),
+          retencion_pendiente: z.number().min(0).optional().describe('lo que falta que devuelva'),
+          retencion_fecha: z.string().nullable().optional().describe('YYYY-MM-DD en que la devolvería; sin fecha no suma'),
+          retencion_recibida_el: z.string().nullable().optional().describe('YYYY-MM-DD en que llegó'),
+          numero: z.string().nullable().optional().describe('cotización que factura, ej. CH-2026-111'),
+          nota: z.string().nullable().optional(),
+          dicho_por: z.string().nullable().optional(),
+          quitar: z.boolean().optional().describe('true = ya no está cedida'),
+          confirmar: CONFIRMAR,
+        },
+      },
+      async (args, extra) => ok(await callAgent(extra as ToolExtra, 'POST', '/caja-guardar', { accion: 'cedida', ...args })),
+    )
+
+    server.registerTool(
       'hilvan_proyeccion_caja',
       {
         title: 'Proyección de caja',
         description:
-          'Proyecta el saldo de caja a 30, 60 o 90 días (configurable) partiendo de un saldo inicial ' +
-          'declarado. Arma una línea de tiempo de entradas y salidas futuras con fecha (cobros de ' +
-          'cotizaciones facturadas y aprobadas, cuotas de crédito, nómina mensual, gastos pendientes de ' +
-          'pago) y devuelve el saldo proyectado día a día, marcando cuándo cruza a negativo por primera ' +
-          'vez. IMPORTANTE: la proyección es estimada bajo supuestos explícitos (saldo_inicial, ' +
-          'plazo_cobro, dia_nomina, etc.) que se devuelven junto al resultado. SIEMPRE menciona los ' +
-          'supuestos y el aviso_supuestos al narrar. primera_fecha_negativa es null si el saldo no cae. ' +
-          'linea_tiempo tiene un punto por fecha con movimientos del día y saldo corriente. ' +
-          'saldo_minimo y fecha_saldo_minimo indican el peor momento. ' +
-          'NUNCA des consejo de inversión.',
+          'Versión corta de hilvan_caja_linea_tiempo, con el mismo cálculo: saldo proyectado por fecha, punto más bajo y primera fecha negativa. Sin saldo_inicial parte del último saldo conocido de los bancos. Para estados, escenarios, avisos o el detalle de cada movimiento usa hilvan_caja_linea_tiempo. Menciona siempre los supuestos que devuelve. NUNCA des consejo de inversión.',
         inputSchema: {
-          dias: z.number().int().min(1).max(365).optional()
-            .describe('Horizonte de proyección en días (default: 90)'),
-          saldo_inicial: z.number()
-            .describe('Saldo actual de caja en CLP. REQUERIDO — la app no lo tiene automático.'),
-          plazo_cobro: z.number().int().min(0).optional()
-            .describe('Días desde fecha_factura_emitida para estimar el cobro (default: 30)'),
-          plazo_aprobado: z.number().int().min(0).optional()
-            .describe('Días desde hoy para cotizaciones aprobadas sin factura (default: 60, más incierto)'),
-          dia_nomina: z.number().int().min(1).max(31).optional()
-            .describe('Día del mes en que se paga la nómina (default: 30)'),
-          dias_gasto_pend: z.number().int().min(0).optional()
-            .describe('Días estimados hasta pago de gastos pendientes sin fecha exacta (default: 15)'),
+          dias: z.number().int().min(1).max(365).optional().describe('horizonte en días (default 90)'),
+          saldo_inicial: z.number().optional().describe('CLP; solo para probar con otro saldo. Para guardar el saldo real usa hilvan_caja_saldo'),
         },
       },
-      async ({ dias, saldo_inicial, plazo_cobro, plazo_aprobado, dia_nomina, dias_gasto_pend }, extra) => {
+      async ({ dias, saldo_inicial }, extra) => {
         const params = new URLSearchParams()
-        params.set('saldo_inicial', String(saldo_inicial))
+        if (saldo_inicial != null) params.set('saldo_inicial', String(saldo_inicial))
         if (dias != null) params.set('dias', String(dias))
-        if (plazo_cobro != null) params.set('plazo_cobro', String(plazo_cobro))
-        if (plazo_aprobado != null) params.set('plazo_aprobado', String(plazo_aprobado))
-        if (dia_nomina != null) params.set('dia_nomina', String(dia_nomina))
-        if (dias_gasto_pend != null) params.set('dias_gasto_pend', String(dias_gasto_pend))
-        return ok(
-          await callAgent(extra as ToolExtra, 'GET', `/proyeccion-caja?${params.toString()}`),
-        )
+        const qs = params.toString()
+        return ok(await callAgent(extra as ToolExtra, 'GET', `/proyeccion-caja${qs ? `?${qs}` : ''}`))
       },
     )
 
@@ -1974,7 +2078,7 @@ const baseHandler = createMcpHandler(
       {
         title: 'Estado financiero',
         description:
-          'Panorama financiero del mes para responder "cómo vamos". Incluye: ingresos (facturado, cobrado, por_cobrar con aging, por_facturar = aprobado sin factura), egresos (total, por_origen, por_categoria, por_pagar = deuda REAL en neto [interno+enviada/externo+aprobada], y conciliado/no_conciliado = cruce con banco, OTRO concepto), creditos (cuotas del mes + deuda_vigente_total + proxima_cuota), nomina (planilla mensual), inversiones (solo estado — NO des consejo de inversión), flujo_varios, resumen (resultado devengado, caja aprox), un array `alertas` (señales: cobros vencidos, cuotas vencidas/por vencer, mes en rojo, caja negativa; nivel "alta"/"media") y un array `recomendaciones` (acciones operativas: compromisos del mes vs caja, facturar lo aprobado, cobrar lo vencido, provisionar cuota próxima, mes en rojo; prioridad "alta"/"media"/"info"). Si hay alertas o recomendaciones, menciónalas aunque no las pidan. "Lo que falta pagar" = egresos.por_pagar (NO no_conciliado). NUNCA des consejo de inversión.',
+          'Panorama financiero del mes para responder "cómo vamos". Incluye: ingresos (facturado, cobrado, por_cobrar con aging, por_facturar = aprobado sin factura), egresos (total, por_origen, por_categoria, por_pagar = deuda REAL en neto [interno+enviada/externo+aprobada], y conciliado/no_conciliado = cruce con banco, OTRO concepto), creditos (cuotas del mes + deuda_vigente_total + proxima_cuota), nomina (planilla mensual), inversiones (solo estado — NO des consejo de inversión), flujo_varios, resumen (resultado devengado, flujo_del_mes = lo cobrado menos lo pagado en el mes, saldo_bancos = el último saldo conocido; null si falta), un array `alertas` (señales: cobros vencidos, cuotas vencidas/por vencer, mes en rojo, flujo del mes negativo; nivel "alta"/"media") y un array `recomendaciones` (acciones operativas: compromisos del mes vs caja, facturar lo aprobado, cobrar lo vencido, provisionar cuota próxima, mes en rojo; prioridad "alta"/"media"/"info"). Si hay alertas o recomendaciones, menciónalas aunque no las pidan. "Lo que falta pagar" = egresos.por_pagar (NO no_conciliado). NUNCA des consejo de inversión.',
         inputSchema: {
           periodo: z.string().optional().describe('YYYY-MM; default = mes actual'),
         },

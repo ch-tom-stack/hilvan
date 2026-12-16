@@ -1,6 +1,8 @@
 'use server'
 
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { leerCedidas } from '@/lib/caja-io'
 import { requireRol } from '@/lib/auth'
 import { calcularRetencion } from '@/types'
 import {
@@ -362,8 +364,9 @@ export async function getCuentasPorCobrar(): Promise<DatosCobrar> {
   const hoy = new Date()
 
   const [
-    { data: cotPorFacturar },
-    { data: cotPorCobrar },
+    { data: todasPorFacturar },
+    { data: todasPorCobrar },
+    cedidas,
   ] = await Promise.all([
     supabase.from('cotizaciones')
       .select(COT_COBRAR_SELECT)
@@ -376,11 +379,17 @@ export async function getCuentasPorCobrar(): Promise<DatosCobrar> {
       .not('fecha_factura_emitida', 'is', null)
       .is('fecha_pago_recibido', null)
       .order('fecha_factura_emitida', { ascending: true }),
+
+    leerCedidas(createAdminClient()),
   ])
+  // Las cedidas a factoring ya se cobraron por ese lado.
+  if (cedidas.error) throw new Error(cedidas.error)
+  const cotPorFacturar = (todasPorFacturar ?? []).filter((c: any) => !cedidas.es(c))
+  const cotPorCobrar = (todasPorCobrar ?? []).filter((c: any) => !cedidas.es(c))
 
   // OC / HES de lo que falta facturar (sql/cotizacion_referencias.sql). Si la tabla
   // aún no existe o falla, la vista sigue sin las marcas.
-  const idsPF = (cotPorFacturar ?? []).map((c: any) => c.id as string)
+  const idsPF = cotPorFacturar.map((c: any) => c.id as string)
   const [refsPF, exigPF] = await Promise.all([referenciasDe(supabase, idsPF), exigenciasDe(supabase, idsPF)])
   if (!refsPF.ok) console.error('[cobrar] referencias:', refsPF.error)
   if (!exigPF.ok) console.error('[cobrar] exigencias:', exigPF.error)

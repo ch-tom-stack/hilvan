@@ -193,6 +193,13 @@ WHATSAPP_WEBHOOK_KEY           ← llave propia (header x-webhook-key o ?key=) s
 - Vistas: `/financiero`, `/financiero/cobrar`, `/financiero/flujo`, `/financiero/inversiones`, `/financiero/creditos`
 - **Inversiones por MCP (dic-2026)**: `inversiones.folio` (`sql/inversiones_folio.sql`, índice único RUT normalizado + folio). Un documento (RUT + folio) va UNA vez: como gasto o como inversión — `inversion-crear` rechaza si ya está en cualquiera de las dos; `crear-gastos-bulk`, `gasto-mensual` y `gasto-proyecto` rechazan (409) lo que ya es inversión; `hilvan_sii_sync` lo marca `ya_cargado` con `cargado_como: 'inversion'`. Tools: `hilvan_inversion_crear`, `hilvan_inversiones`, `hilvan_inversion_editar`, `hilvan_gasto_a_inversion` (no mueve gastos conciliados ni en lotes). Deshacer: crear borra, editar restaura `previo`, gasto→inversión reinserta el gasto. Pura: `lib/agent-inversiones.ts` (+ `tests/agent-inversiones.test.ts`); dedup: `lib/agent-inversiones-io.ts`. Solo registran, sin consejo de inversión. La UI (`FormularioInversion`) aún no muestra el folio.
 
+### Flujo de caja (dic-2026)
+- `/financiero/flujo` y `hilvan_caja_linea_tiempo` usan el MISMO motor puro, `lib/caja.ts` (corre también en el navegador para los escenarios). Base: `lib/caja-io.ts`; escrituras, una sola validación para pantalla y operador: `lib/caja-escribir.ts`. Reglas completas: `docs/finanzas/flujo-de-caja.md`.
+- **No mueve plata ni cambia documentos**: guarda saldos (`saldos_bancarios`), fechas/montos fijados a mano (`caja_ajustes`, por `clave`), cedidas a factoring (`facturas_cedidas`), plazo por cliente (`clientes.plazo_pago_dias`, se aplica a todo el RUT) y lo planificado sin documento (`flujo_caja_manual.estado`). Schema: `sql/flujo_caja.sql`.
+- `flujo_caja_manual` mezcla realizado y planificado: para sumar lo que ya pasó usar `manualesRealizados()`, nunca la tabla directa. Para cualquier "por cobrar" nuevo, excluir cedidas con `leerCedidas()`.
+- En proyecto las facturas se cargan por el NETO y las boletas por el bruto; en la caja (y al conciliar) la factura vale el total con IVA del SII y la boleta su líquido.
+- Escrituras por MCP en dos pasos (`confirmar`): `hilvan_caja_fijar_fecha`, `hilvan_caja_movimiento_manual`, `hilvan_caja_saldo`, `hilvan_factura_cedida` → `/api/agent/caja-guardar`. `hilvan_proyeccion_caja` es la versión corta del mismo cálculo.
+
 ### CH-8 Calendario
 - `eventos_calendario` — eventos importados de GCal (clasificacion: sin_clasificar | rodaje | reunion | ignorar)
 - Google Calendar: proyecto `hilvan-casahiedra`, service account `hilvan-calendar@hilvan-casahiedra.iam.gserviceaccount.com`

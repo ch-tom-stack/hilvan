@@ -107,6 +107,8 @@ export interface Cliente {
   parent_id?: string | null
   parent?: Cliente | null
   notas?: string | null
+  /** A cuántos días paga sus facturas; null = 30 (lib/caja.ts) */
+  plazo_pago_dias?: number | null
   created_at: string
   updated_at?: string
   created_by?: string

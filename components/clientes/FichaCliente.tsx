@@ -10,6 +10,7 @@ import {
   eliminarContacto,
   toggleTarea,
 } from '@/app/actions/clientes'
+import { guardarPlazoCliente } from '@/app/actions/caja'
 import { toastError } from '@/lib/toast'
 import { momento } from '@/lib/momentos'
 import type { Cliente, Proyecto, ClienteContacto, ProyectoTarea, EstadoProyecto } from '@/types'
@@ -83,6 +84,7 @@ export default function FichaCliente({ cliente: clienteInicial, proyectos: proye
     parent_id: cliente.parent_id ?? '',
     notas: cliente.notas ?? '',
   })
+  const [plazo, setPlazo] = useState(cliente.plazo_pago_dias?.toString() ?? '')
 
   // Nuevo proyecto
   const [mostrarFormProyecto, setMostrarFormProyecto] = useState(false)
@@ -115,6 +117,13 @@ export default function FichaCliente({ cliente: clienteInicial, proyectos: proye
           email: formCliente.email || undefined,
           parent_id: formCliente.parent_id || null,
         }))
+        // Aparte: vale para todas las fichas del mismo RUT. Va después, con el RUT ya guardado.
+        const dias = plazo.trim() === '' ? null : Number(plazo)
+        if (dias !== (cliente.plazo_pago_dias ?? null)) {
+          const r = await guardarPlazoCliente(cliente.id, dias)
+          if (!r.ok) throw new Error(`Los datos quedaron guardados, pero el plazo de pago no: ${r.error}`)
+          setCliente(c => ({ ...c, plazo_pago_dias: dias }))
+        }
         setEditando(false)
         // Después del await: confirmado por el servidor, no por el gesto.
         momento('guardado', { mensaje: 'Cliente guardado' })
@@ -277,6 +286,8 @@ export default function FichaCliente({ cliente: clienteInicial, proyectos: proye
               <input value={formCliente.ciudad} onChange={e => setFormCliente(f => ({ ...f, ciudad: e.target.value }))} className={inputCls} /></div>
             <div><label className={labelCls}>País</label>
               <input value={formCliente.pais} onChange={e => setFormCliente(f => ({ ...f, pais: e.target.value }))} className={inputCls} /></div>
+            <div><label className={labelCls}>Paga a (días desde la factura)</label>
+              <input value={plazo} onChange={e => setPlazo(e.target.value)} type="number" min={0} max={365} placeholder="30" className={inputCls} /></div>
           </div>
           <div><label className={labelCls}>Cliente padre</label>
             <select value={formCliente.parent_id} onChange={e => setFormCliente(f => ({ ...f, parent_id: e.target.value }))} className={inputCls}>
@@ -302,6 +313,7 @@ export default function FichaCliente({ cliente: clienteInicial, proyectos: proye
             <Dato label="Ubicación" valor={[cliente.ciudad, cliente.pais].filter(Boolean).join(', ')} />
           )}
           {cliente.direccion && <Dato label="Dirección" valor={cliente.direccion} />}
+          {cliente.plazo_pago_dias != null && <Dato label="Paga a" valor={`${cliente.plazo_pago_dias} días`} />}
           {cliente.parent && <Dato label="Parte de" valor={cliente.parent.nombre} />}
           {cliente.notas && <div className="col-span-2 lg:col-span-4 mt-1">
             <Dato label="Notas" valor={cliente.notas} />

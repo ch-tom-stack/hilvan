@@ -11,7 +11,7 @@ import { requireRol } from '@/lib/auth'
 import { registrar } from '@/lib/historial'
 import { ErrorCaja, armarCaja, hoyEnChile, type VistaCaja } from '@/lib/caja-io'
 import {
-  ejecutar, prepararAjuste, prepararCedida, prepararManual, prepararSaldo,
+  ejecutar, prepararAjuste, prepararCedida, prepararManual, prepararPlazo, prepararSaldo,
   type PedidoAjuste, type PedidoCedida, type PedidoManual, type PedidoSaldo, type Plan, type Resultado,
 } from '@/lib/caja-escribir'
 import type { Caja } from '@/lib/caja'
@@ -65,4 +65,18 @@ export async function guardarCaja(c: CambioCaja): Promise<{ ok: true; descripcio
     if (!(e instanceof ErrorCaja)) console.error('[caja]', e)
     return { ok: false, error: e instanceof Error ? e.message : 'No se pudo guardar' }
   }
+}
+
+/** A cuántos días paga un cliente: vale para todas sus fichas con el mismo RUT. */
+export async function guardarPlazoCliente(clienteId: string, dias: number | null): Promise<{ ok: true } | { ok: false; error: string }> {
+  await requireRol(['admin', 'productor'])
+  const admin = createAdminClient()
+  const plan = await prepararPlazo(admin, clienteId, dias)
+  if (!plan.ok) return plan.sin_cambios ? { ok: true } : { ok: false, error: plan.error }
+  const r = await ejecutar(admin, plan.valor)
+  if (!r.ok) return { ok: false, error: r.error }
+  await registrar(admin, await usuario(), { ruta: `/clientes/${clienteId}`, modulo: 'clientes', descripcion: plan.valor.descripcion, ops: r.valor.ops })
+  revalidatePath(`/clientes/${clienteId}`)
+  revalidatePath(RUTA)
+  return { ok: true }
 }

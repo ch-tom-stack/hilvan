@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { descripcionCartola, filasCartola, formatoRut, leerCartola, leerCartolaBancoEstado, leerEstadoCuentaTC, leerTarjeta, rutEnTexto, separarNuevas } from '../scripts/cartolas/lector.mjs'
+import { descripcionCartola, filasCartola, formatoRut, leerCartola, leerCartolaBancoEstado, leerEstadoCuentaTC, leerTarjeta, rutEnTexto, saldoBancoEstado, saldoSantander, separarNuevas } from '../scripts/cartolas/lector.mjs'
 
 // Arma una cartola sintética con el ancho fijo de Office Banking.
 const pad = (s: string, n: number) => s.padEnd(n).slice(0, n)
@@ -54,6 +54,10 @@ describe('leerCartola', () => {
     const filas = filasCartola(leerCartola(texto))
     expect(filas[0]).toMatchObject({ referencia: 'cartola 059 L1', descripcion: 'Transf de PERSONA UN 18.932.507-K', fuente: 'cuenta corriente' })
     expect(descripcionCartola('Compra   PAYU *UBER EATS ')).toBe('Compra PAYU *UBER EATS')
+  })
+
+  it('el saldo de cierre es el punto de partida del flujo de caja', () => {
+    expect(saldoSantander(leerCartola(texto))).toEqual({ cuenta: 'santander', fecha: '2026-09-30', saldo: 379000 })
   })
 
   it('rechaza un archivo que no es cartola', () => {
@@ -148,6 +152,12 @@ describe('leerCartolaBancoEstado', () => {
     expect(b).toMatchObject({ rut: '771511171', cuenta: '90270670201', cuadra: true })
     expect(b.filas[0]).toMatchObject({ fecha: '2026-06-08', tipo: 'abono', monto: 1036500, fuente: 'BancoEstado', descripcion: 'TEF DE EMPRESA' })
     expect(new Set(b.filas.map((f: { referencia: string }) => f.referencia)).size).toBe(3)
+  })
+
+  it('el saldo lleva la fecha del último movimiento, y sin movimientos no hay saldo', () => {
+    const b = leerCartolaBancoEstado({ resumen, registros })
+    expect(saldoBancoEstado(b)).toEqual({ cuenta: 'bancoestado', fecha: '2026-06-08', saldo: 1991 })
+    expect(saldoBancoEstado({ ...b, filas: [] })).toBeNull()
   })
 
   it('no cuadra si un saldo de línea no sigue al anterior', () => {
