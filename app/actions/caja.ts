@@ -58,7 +58,7 @@ export async function guardarCaja(c: CambioCaja): Promise<{ ok: true; descripcio
     if (!plan.ok) return { ok: false, error: plan.error }
     const r = await ejecutar(admin, plan.valor)
     if (!r.ok) return { ok: false, error: r.error }
-    await registrar(admin, uid, { ruta: RUTA, modulo: 'financiero', descripcion: plan.valor.descripcion, ops: r.valor.ops })
+    await registrar(uid, { ruta: RUTA, modulo: 'financiero', descripcion: plan.valor.descripcion, ops: r.valor.ops })
     revalidatePath(RUTA)
     return { ok: true, descripcion: plan.valor.descripcion }
   } catch (e) {
@@ -75,7 +75,7 @@ export async function guardarPlazoCliente(clienteId: string, dias: number | null
   if (!plan.ok) return plan.sin_cambios ? { ok: true } : { ok: false, error: plan.error }
   const r = await ejecutar(admin, plan.valor)
   if (!r.ok) return { ok: false, error: r.error }
-  await registrar(admin, await usuario(), { ruta: `/clientes/${clienteId}`, modulo: 'clientes', descripcion: plan.valor.descripcion, ops: r.valor.ops })
+  await registrar(await usuario(), { ruta: `/clientes/${clienteId}`, modulo: 'clientes', descripcion: plan.valor.descripcion, ops: r.valor.ops })
   revalidatePath(`/clientes/${clienteId}`)
   revalidatePath(RUTA)
   return { ok: true }

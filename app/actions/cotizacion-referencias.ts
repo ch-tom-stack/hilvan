@@ -18,13 +18,12 @@ async function sesion() {
 }
 
 async function historial(
-  supabase: Awaited<ReturnType<typeof createClient>>,
   usuarioId: string,
   cotizacion_id: string,
   descripcion: string,
   ops: (Op | null)[],
 ) {
-  await registrar(supabase, usuarioId, { ruta: `/cotizaciones/${cotizacion_id}`, modulo: 'cotizaciones', descripcion, ops })
+  await registrar(usuarioId, { ruta: `/cotizaciones/${cotizacion_id}`, modulo: 'cotizaciones', descripcion, ops })
 }
 
 const etiqueta = (r: { tipo: string; folio: string | null }) =>
@@ -58,7 +57,7 @@ export async function agregarReferencia(cotizacion_id: string, datos: Record<str
     .select('*')
     .single()
   if (error) throw new Error(error.code === '23505' ? 'Esa referencia ya está en la cotización' : error.message)
-  await historial(supabase, user.id, cotizacion_id, `Agregar referencia ${etiqueta(v.valor)}`, [opInsert('cotizacion_referencias', [data as Fila])])
+  await historial(user.id, cotizacion_id, `Agregar referencia ${etiqueta(v.valor)}`, [opInsert('cotizacion_referencias', [data as Fila])])
   revalidatePath(`/cotizaciones/${cotizacion_id}`)
 }
 
@@ -83,7 +82,7 @@ export async function confirmarReferencia(id: string, datos: Record<string, unkn
     .from('cotizacion_referencias').update(cambios).eq('id', id).select('*').single()
   if (error) throw new Error(error.code === '23505' ? 'Esa referencia ya está en la cotización' : error.message)
   const verbo = antes.estado === 'confirmada' ? 'Editar' : 'Confirmar'
-  await historial(supabase, user.id, antes.cotizacion_id, `${verbo} referencia ${etiqueta(despues)}`, [
+  await historial(user.id, antes.cotizacion_id, `${verbo} referencia ${etiqueta(despues)}`, [
     opUpdate('cotizacion_referencias', [antes as Fila], [despues as Fila]),
   ])
   revalidatePath(`/cotizaciones/${antes.cotizacion_id}`)
@@ -101,13 +100,13 @@ export async function eliminarReferencia(id: string): Promise<void> {
     const { data: despues, error } = await supabase
       .from('cotizacion_referencias').update({ estado: 'descartada' }).eq('id', id).select('*').single()
     if (error) throw new Error(error.message)
-    await historial(supabase, user.id, fila.cotizacion_id, `Descartar propuesta ${etiqueta(fila)}`, [
+    await historial(user.id, fila.cotizacion_id, `Descartar propuesta ${etiqueta(fila)}`, [
       opUpdate('cotizacion_referencias', [fila as Fila], [despues as Fila]),
     ])
   } else {
     const { error } = await supabase.from('cotizacion_referencias').delete().eq('id', id)
     if (error) throw new Error(error.message)
-    await historial(supabase, user.id, fila.cotizacion_id, `Eliminar referencia ${etiqueta(fila)}`, [
+    await historial(user.id, fila.cotizacion_id, `Eliminar referencia ${etiqueta(fila)}`, [
       opDelete([{ tabla: 'cotizacion_referencias', filas: [fila as Fila] }]),
     ])
   }

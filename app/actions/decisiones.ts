@@ -116,7 +116,7 @@ async function historial(a: Ambito, usuarioId: string, descripcion: string, nuev
       }] : []),
     ],
   }]
-  await registrar(createAdminClient(), usuarioId, { ruta: `${RUTA[a.tipo]}/${a.id}`, modulo: 'decisiones', descripcion, ops })
+  await registrar(usuarioId, { ruta: `${RUTA[a.tipo]}/${a.id}`, modulo: 'decisiones', descripcion, ops })
 }
 
 export async function agregarDecision(a: Ambito, d: DatosDecision): Promise<Salida> {

@@ -15,6 +15,7 @@
 // `aplicar` y `registrar` sí.
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { createAdminClient } from '@/lib/supabase/admin'
 
 export type Fila = Record<string, unknown> & { id: string }
 
@@ -133,16 +134,20 @@ export async function aplicar(admin: SupabaseClient, ops: Op[], sentido: 'deshac
 /**
  * Guarda una acción en el historial del usuario. NUNCA lanza: si el historial
  * falla, la acción de la persona ya se hizo y no hay por qué botarla.
+ *
+ * Escribe siempre con service role: `acciones_ui` no tiene políticas ni GRANT
+ * para `authenticated`, así que con el cliente de sesión el insert se rechaza.
+ * Por eso no recibe cliente. `usuarioId` debe venir de `auth.getUser()`, nunca
+ * del navegador.
  */
 export async function registrar(
-  client: SupabaseClient,
   usuarioId: string | null | undefined,
   accion: Omit<AccionUI, 'ops'> & { ops: (Op | null)[] },
 ): Promise<void> {
   const ops = accion.ops.filter((o): o is Op => !!o)
   if (!usuarioId || ops.length === 0) return
   try {
-    const { error } = await client.from('acciones_ui').insert({
+    const { error } = await createAdminClient().from('acciones_ui').insert({
       usuario_id: usuarioId, ruta: accion.ruta, modulo: accion.modulo, descripcion: accion.descripcion, ops,
     })
     if (error) console.error('[historial] registrar:', error.message)

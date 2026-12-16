@@ -22,7 +22,7 @@ import { registrar, capturar, opInsert, opUpdate, opDelete, type Fila, type Op }
 // ── Historial (Ctrl+Z) ───────────────────────────────────────────────────────
 async function historial(supabase: Awaited<ReturnType<typeof createClient>>, rodajeId: string, descripcion: string, ops: (Op | null)[]) {
   const { data: { user } } = await supabase.auth.getUser()
-  await registrar(supabase, user?.id, { ruta: `/rodaje/${rodajeId}`, modulo: 'rodaje', descripcion, ops })
+  await registrar(user?.id, { ruta: `/rodaje/${rodajeId}`, modulo: 'rodaje', descripcion, ops })
 }
 const corto = (s: unknown, n = 40) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
 
