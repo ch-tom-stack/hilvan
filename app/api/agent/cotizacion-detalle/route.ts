@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server'
 import { requireAgentToken } from '@/lib/agent-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { adjuntadorDecisiones } from '@/lib/decisiones-io'
+import { claveFactura } from '@/lib/decisiones'
+import { emisoraDe } from '@/lib/cotizacion-emisora'
 import { porOrden } from '@/lib/orden'
 import { encabezadoCotizacion } from '@/lib/cotizaciones-encabezado'
 import { subtotalItem, subtotalSubgrupo, subtotalDepartamento, calcularTotales } from '@/lib/cotizaciones-calc'
@@ -55,6 +58,8 @@ export async function GET(req: Request) {
   const feriados = mapaFeriados(await cargarFeriados(admin))
   const hoy = fechaChile(new Date().toISOString())!
 
+  const adjuntar = await adjuntadorDecisiones(admin)
+
   const itemOut = (i: any) => ({
     item_id: i.id, nombre: i.nombre, tipo: i.tipo,
     departamento_id: i.departamento_id, subgrupo_id: i.subgrupo_id ?? null,
@@ -80,6 +85,11 @@ export async function GET(req: Request) {
       numero: (cot.grupo as any)?.numero_base ?? null,
       version: cot.version, variante: cot.variante, estado: cot.estado, nombre: cot.nombre,
       con_iva: cot.con_iva,
+      // Lo ya decidido sobre este número, su cliente o su factura.
+      ...adjuntar({
+        numeros: [(cot.grupo as any)?.numero_base], proyectos: [cot.proyecto_id], clientes: [cot.cliente_id, cot.agencia_id],
+        facturas: [claveFactura(emisoraDe(cot).rut, cot.numero_factura)],
+      }),
       // Encabezado: cliente (la marca) y, si hay intermediario, agencia.
       cliente: enc.cliente, agencia: enc.agencia,
       cliente_id: cot.cliente_id ?? null, agencia_id: cot.agencia_id ?? null,

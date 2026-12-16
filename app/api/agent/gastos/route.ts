@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
 import { requireAgentToken } from '@/lib/agent-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { adjuntadorDecisiones } from '@/lib/decisiones-io'
+import { claveFactura, type Adjunto } from '@/lib/decisiones'
 import { calcularRetencion } from '@/lib/rendiciones-calc'
 
 export const runtime = 'nodejs'
@@ -15,7 +17,8 @@ export const runtime = 'nodejs'
 //   periodo        — YYYY-MM  (mensual: por campo `periodo`; proyecto: por mes de created_at)
 //   estado         — filtro exacto sobre el estado del gasto
 //
-// Devuelve lista plana de hasta 200 ítems ordenada por created_at desc.
+// Devuelve lista plana de hasta 200 ítems ordenada por created_at desc. Cada uno
+// trae las `decisiones` vigentes de su proyecto, del gasto o de su emisor.
 export async function GET(req: Request) {
   const unauthorized = requireAgentToken(req)
   if (unauthorized) return unauthorized
@@ -39,7 +42,7 @@ export async function GET(req: Request) {
     .from('rendicion_gastos')
     .select(
       'id,monto,tipo,tipo_documento,estado,rut_emisor,razon_social_emisor,descripcion,created_at,fecha_documento,folio,pagado,fecha_pago,' +
-        'rendicion:rendiciones(estado,cotizacion:cotizaciones(grupo:cotizacion_grupos(numero_base)))',
+        'colaborador_id,rendicion:rendiciones(estado,cotizacion:cotizaciones(proyecto_id,grupo:cotizacion_grupos(numero_base)))',
     )
     .order('created_at', { ascending: false })
     .limit(200)
@@ -184,5 +187,20 @@ export async function GET(req: Request) {
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
     .slice(0, 200)
 
-  return NextResponse.json(combined)
+  // Se adjuntan al final, sobre el orden definitivo: la primera aparición de
+  // cada decisión lleva el texto completo.
+  const proyecto = new Map((proyData ?? []).map((g: any) => [g.id as string, g]))
+  const adjuntar = await adjuntadorDecisiones(admin)
+  const salida: (GastoItem & Adjunto)[] = combined.map(g => {
+    const p = proyecto.get(g.id)
+    return {
+      ...g,
+      ...adjuntar({
+        numeros: [g.origen === 'proyecto' ? g.contexto : null], proyectos: [p?.rendicion?.cotizacion?.proyecto_id],
+        gastos: [g.id], colaboradores: [p?.colaborador_id], ruts: [g.rut_emisor], facturas: [claveFactura(g.rut_emisor, g.folio)],
+      }),
+    }
+  })
+
+  return NextResponse.json(salida)
 }

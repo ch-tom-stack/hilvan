@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
 import { requireAgentToken } from '@/lib/agent-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { adjuntadorDecisiones, origenDeGastos } from '@/lib/decisiones-io'
+import type { Adjuntador } from '@/lib/decisiones'
 import { registrarAccion } from '@/lib/agent-audit'
 import { _getNomina } from '@/app/actions/financiero-config'
 import { nombreBanco } from '@/lib/bancos'
@@ -14,7 +16,15 @@ function urlLote(id: string): string {
   return `${base}/financiero/masivas?lote=${id}`
 }
 
-function resumenLote(l: Lote) {
+type Origenes = Awaited<ReturnType<typeof origenDeGastos>>
+
+/** Con `decisiones` (solo al leer), cada pago trae lo decidido sobre su destinatario, su gasto o su proyecto. */
+function resumenLote(l: Lote, decisiones?: { adjuntar: Adjuntador; origenes: Origenes }) {
+  const deItem = (i: Lote['items'][number]) => {
+    if (!decisiones || i.estado === 'anulado') return {}
+    const origen = i.origen_id ? decisiones.origenes.get(i.origen_id) : undefined
+    return decisiones.adjuntar({ ruts: [i.rut], gastos: [i.origen_id], numeros: [origen?.numero], proyectos: [origen?.proyecto_id] })
+  }
   return {
     id: l.id, nombre: l.nombre, fecha: l.fecha, estado: l.estado, total: l.total, pagado: l.pagado,
     url: urlLote(l.id),
@@ -23,6 +33,7 @@ function resumenLote(l: Lote) {
       banco: i.banco_codigo ? nombreBanco(i.banco_codigo) : null, cuenta: i.numero_cuenta,
       estado: i.estado, pagado_en: i.pagado_en, movimiento_id: i.movimiento_id,
       origen: i.origen_tabla ? { tabla: i.origen_tabla, id: i.origen_id } : null,
+      ...deItem(i),
       ...(i.errores.length ? { errores: i.errores } : {}),
       ...(i.avisos.length ? { avisos: i.avisos } : {}),
     })),
@@ -44,16 +55,29 @@ export async function GET(req: Request) {
       const c = rut ? cuentas.get(limpiarRut(rut)) : undefined
       return c?.origen ? `${nombreBanco(c.banco_codigo)} ${c.numero_cuenta}${c.origen === 'ficha' ? ' (ficha, sin confirmar)' : ''}` : null
     }
-    return NextResponse.json({
-      nomina: nomina.map(p => ({ nombre: p.nombre, rut: p.rut ?? null, monto: p.monto, tipo: p.tipo, cuenta: conCuenta(p.rut) })),
-      gastos: gastos.map(g => ({ ...g, cuenta: conCuenta(g.rut) })),
-    })
+    try {
+      const [adjuntar, origenes] = await Promise.all([
+        adjuntadorDecisiones(admin),
+        origenDeGastos(admin, gastos.filter(g => g.tabla === 'rendicion_gastos').map(g => g.id)),
+      ])
+      return NextResponse.json({
+        nomina: nomina.map(p => ({ nombre: p.nombre, rut: p.rut ?? null, monto: p.monto, tipo: p.tipo, cuenta: conCuenta(p.rut), ...adjuntar({ ruts: [p.rut] }) })),
+        gastos: gastos.map(g => {
+          const origen = origenes.get(g.id)
+          return { ...g, cuenta: conCuenta(g.rut), ...adjuntar({ ruts: [g.rut], gastos: [g.id], numeros: [origen?.numero], proyectos: [origen?.proyecto_id] }) }
+        }),
+      })
+    } catch (e) {
+      return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 })
+    }
   }
 
   const cierre = await cerrarPagos(admin)
   try {
     const lotes = await leerLotes(admin, { id: params.get('id') || undefined, estado: params.get('estado') || undefined, limite: 20 })
-    return NextResponse.json({ cierre, lotes: lotes.map(resumenLote) })
+    const deProyecto = lotes.flatMap(l => l.items).filter(i => i.origen_tabla === 'rendicion_gastos').flatMap(i => i.origen_id ?? [])
+    const [adjuntar, origenes] = await Promise.all([adjuntadorDecisiones(admin), origenDeGastos(admin, deProyecto)])
+    return NextResponse.json({ cierre, lotes: lotes.map(l => resumenLote(l, { adjuntar, origenes })) })
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 })
   }

@@ -1,11 +1,12 @@
 import { NextResponse } from 'next/server'
 import { requireAgentToken } from '@/lib/agent-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { adjuntadorDecisiones } from '@/lib/decisiones-io'
 
 export const runtime = 'nodejs'
 
 // GET /api/agent/colaboradores?q=
-// Busca colaboradores por nombre o RUT.
+// Busca colaboradores por nombre o RUT. Cada uno trae sus `decisiones` vigentes.
 export async function GET(req: Request) {
   const unauthorized = requireAgentToken(req)
   if (unauthorized) return unauthorized
@@ -24,10 +25,12 @@ export async function GET(req: Request) {
   const { data, error } = await query
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
+  const adjuntar = await adjuntadorDecisiones(admin)
   const filas = (data ?? []).map((c: any) => ({
     id: c.id,
     nombre: c.nombre,
     rut: c.rut ?? null,
+    ...adjuntar({ colaboradores: [c.id], ruts: [c.rut] }),
   }))
 
   return NextResponse.json(filas)

@@ -23,6 +23,9 @@
 import { NextResponse } from 'next/server'
 import { requireAgentToken } from '@/lib/agent-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { adjuntadorDecisiones } from '@/lib/decisiones-io'
+import { claveFactura } from '@/lib/decisiones'
+import { emisoraDe } from '@/lib/cotizacion-emisora'
 import { COT_COBRAR_SELECT, calcularTotalCot, clienteCot, nombreCot } from '@/app/actions/financiero-helpers'
 import {
   calcularRentabilidad,
@@ -212,15 +215,17 @@ export async function GET(req: Request) {
   const rendicionIds = (rendiciones ?? []).map((r: any) => r.id as string)
 
   let gastos: GastoProyecto[] = []
+  let facturasGastos: (string | null)[] = []
   if (rendicionIds.length > 0) {
     const { data: gastosRaw, error: errGastos } = await admin
       .from('rendicion_gastos')
-      .select('id, monto, tipo, tipo_documento, razon_social_emisor, descripcion, fecha_documento, created_at')
+      .select('id, monto, tipo, tipo_documento, rut_emisor, folio, razon_social_emisor, descripcion, fecha_documento, created_at')
       .in('rendicion_id', rendicionIds)
       .order('created_at', { ascending: true })
 
     if (errGastos) return NextResponse.json({ error: errGastos.message }, { status: 500 })
 
+    facturasGastos = (gastosRaw ?? []).map((g: any) => claveFactura(g.rut_emisor, g.folio))
     gastos = (gastosRaw ?? []).map((g: any) => ({
       id: g.id,
       monto: g.monto ?? 0,
@@ -259,5 +264,13 @@ export async function GET(req: Request) {
     label: nombreCot(cotizacion),
   }
 
-  return NextResponse.json({ meta, ...resultado })
+  // ── 5. Lo ya decidido sobre el proyecto, su cliente o alguno de sus gastos ─
+  const adjuntar = await adjuntadorDecisiones(admin)
+  const decisiones = adjuntar({
+    numeros: [input.numero], proyectos: [cotizacion.proyecto_id], clientes: [cotizacion.cliente_id, cotizacion.agencia_id],
+    gastos: gastos.map(g => g.id),
+    facturas: [...facturasGastos, claveFactura(emisoraDe(cotizacion).rut, cotizacion.numero_factura)],
+  })
+
+  return NextResponse.json({ meta, ...decisiones, ...resultado })
 }

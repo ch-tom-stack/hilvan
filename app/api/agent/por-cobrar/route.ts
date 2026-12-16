@@ -1,13 +1,17 @@
 import { NextResponse } from 'next/server'
 import { requireAgentToken } from '@/lib/agent-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { adjuntadorDecisiones } from '@/lib/decisiones-io'
+import { claveFactura } from '@/lib/decisiones'
+import { emisoraDe } from '@/lib/cotizacion-emisora'
 import { COT_COBRAR_SELECT, calcularTotalCot, clienteCot } from '@/app/actions/financiero-helpers'
 
 export const runtime = 'nodejs'
 
 // GET /api/agent/por-cobrar
 // Cotizaciones facturadas (fecha_factura_emitida no nula) y sin pago
-// (fecha_pago_recibido nula), con aging en días.
+// (fecha_pago_recibido nula), con aging en días. Cada una trae
+// las `decisiones` vigentes de su número, su cliente o su factura.
 export async function GET(req: Request) {
   const unauthorized = requireAgentToken(req)
   if (unauthorized) return unauthorized
@@ -22,6 +26,7 @@ export async function GET(req: Request) {
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
+  const adjuntar = await adjuntadorDecisiones(admin)
   const hoy = new Date()
   const filas = (data ?? []).map((c: any) => {
     const dias = Math.floor(
@@ -34,6 +39,10 @@ export async function GET(req: Request) {
       monto: calcularTotalCot(c),
       fecha_factura_emitida: c.fecha_factura_emitida,
       dias_aging: dias,
+      ...adjuntar({
+        numeros: [(c.grupo as any)?.numero_base], proyectos: [c.proyecto_id], clientes: [c.cliente_id, c.agencia_id],
+        facturas: [claveFactura(emisoraDe(c).rut, c.numero_factura)],
+      }),
     }
   })
 

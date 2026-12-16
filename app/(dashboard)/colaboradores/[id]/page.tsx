@@ -2,6 +2,7 @@ import { createClient } from '@/lib/supabase/server'
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
 import FichaColaborador from '@/components/colaboradores/FichaColaborador'
+import SeccionDecisiones from '@/components/decisiones/SeccionDecisiones'
 import { getColaborador, getTarifas, getContratos } from '@/app/actions/colaboradores'
 import { getCotizacionesParaRendiciones } from '@/app/actions/rendiciones'
 
@@ -54,6 +55,10 @@ export default async function ColaboradorPage({
         >
           ← Colaboradores
         </Link>
+      </div>
+
+      <div className="max-w-3xl mb-8 empty:hidden">
+        <SeccionDecisiones tipo="colaborador" id={id} />
       </div>
 
       <FichaColaborador

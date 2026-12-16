@@ -51,6 +51,7 @@ export const COT_FINANCIERO_SELECT = `
 `
 
 export const COT_COBRAR_SELECT = `
+  cliente_id, agencia_id, proyecto_id,
   id, nombre, estado, con_iva, descuento_global, descuento_global_tipo,
   fecha_factura_emitida, fecha_pago_recibido, numero_factura,
   cliente_nombre_libre, cliente_final, agencia_nombre_libre, fecha_respuesta_cliente,

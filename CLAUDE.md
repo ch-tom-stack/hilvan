@@ -225,6 +225,12 @@ WHATSAPP_WEBHOOK_KEY           ← llave propia (header x-webhook-key o ?key=) s
 - **Cruce origen × tamaño** (`lib/crm-cruce.ts`): en `hilvan_metricas_crm`, con `desde` para medir cambios del sitio. Línea base en `docs/crm/linea-base-leads-2026-09-19.md`.
 - `temperaturaDe`: `landing` y `brief` (lo que manda el sitio) son ENTRANTES.
 
+### Bitácora de decisiones (dic-2026)
+- `decisiones` + `decisiones_personas` (`sql/decisiones.sql`, solo service role): lo que Tomás y Natalia ya resolvieron sobre pagos y proyectos. Se asocia a `numero` (grupo, no versión) y/o una entidad. **No se edita, se reemplaza**: el service role solo tiene UPDATE de `estado` y `reemplazada_por`, y no tiene DELETE. Deshacer = `anulada`; borrar = solo Tomás con su sesión (RPC `decision_borrar`).
+- Permiso por persona (`decisiones_personas`), no por rol: Natalia comparte `productor` con el equipo.
+- Tools: `hilvan_decision_escribir`, `hilvan_decision_reemplazar`, `hilvan_decisiones_leer`. Siete herramientas las adjuntan con `adjuntadorDecisiones` (`lib/decisiones-io.ts`); colaborador y proveedor se cruzan por RUT (los gastos no traen `colaborador_id`). Una herramienta nueva que liste pagos o pendientes debe adjuntarlas también.
+- Pura: `lib/decisiones.ts`. Tests de rutas con base en memoria: `tests/supabase-falso.ts`. Reglas del operador: `docs/decisiones.md`.
+
 ### Transferencias masivas Santander (oct-2026)
 - `/financiero/masivas` arma la planilla `.xlsx` de Office Banking (13 columnas) con la nómina, las boletas por pagar (NETO, glosa `BH <folio>`) y pagos sueltos. Tablas en `sql/pagos_masivos.sql`: `cuentas_bancarias` (directorio), `pagos_lotes`, `pagos_lote_items` (solo service role).
 - El directorio se llena SOLO: `importar-movimientos` lee el cuerpo del correo de Santander (`aviso_texto`, o `avisos` si el movimiento ya estaba) con `leerAvisoSantander` y guarda banco, cuenta, RUT y nombre. Cuenta a usar por RUT: la confirmada por el banco más reciente > ficha del colaborador.

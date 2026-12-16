@@ -24,6 +24,7 @@
 
 import { createMcpHandler } from 'mcp-handler'
 import { z } from 'zod'
+import { ENTIDADES, ESTADOS_DECISION, FUENTES } from '@/lib/decisiones'
 
 export const runtime = 'nodejs'
 export const maxDuration = 60
@@ -85,6 +86,28 @@ function ok(result: unknown) {
   return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] }
 }
 
+// Cola de la descripción de las herramientas que adjuntan decisiones.
+const CON_DECISIONES =
+  ' Cada fila trae en `decisiones` lo que Tomás o Natalia ya decidieron sobre ella (texto completo la primera vez; si se repite, solo id y tema). Si trae `sobre`, vale solo para esa persona, proveedor, gasto o factura, aunque salga en otras filas del proyecto. Léelo antes de listar algo como pendiente.'
+
+// Campos comunes de las herramientas de decisiones.
+const OPERADOR = z.string().describe('quién eres, siempre el mismo: claude-duet | cowork | claude-code')
+const DECIDIDA_POR = z.enum(['tomas', 'natalia']).describe('quién tomó la decisión')
+const FUENTE = z.enum(FUENTES).describe('por dónde lo dijo')
+const ENTIDAD = z.object({
+  tipo: z.enum(ENTIDADES),
+  id: z.string().optional().describe('colaborador y cliente: id, RUT o nombre · gasto y proyecto: id · proveedor: RUT'),
+  rut: z.string().optional().describe('solo factura: RUT del emisor'),
+  folio: z.string().optional().describe('solo factura'),
+  nombre: z.string().optional().describe('solo proveedor: su nombre'),
+}).describe('a quién o a qué se refiere')
+
+// Lo lee cada operador al conectarse, antes de usar ninguna herramienta.
+const INSTRUCCIONES =
+  'Hilván es la gestión interna de Casa Hiedra. Antes de listar un pendiente de pago o de proyecto, o de preguntarle algo a Tomás o Natalia, ' +
+  'revisa si ya lo decidieron: varias herramientas devuelven `decisiones` junto a cada resultado y hilvan_decisiones_leer las busca todas. ' +
+  'Una decisión vigente manda sobre lo que diga una planilla o un documento. Cuando Tomás o Natalia te digan algo que resuelve un pago o un proyecto, regístralo con hilvan_decision_escribir.'
+
 const baseHandler = createMcpHandler(
   (server) => {
     // ── Lecturas ─────────────────────────────────────────────────────────────
@@ -93,7 +116,7 @@ const baseHandler = createMcpHandler(
       {
         title: 'Por cobrar',
         description:
-          'Lista las cotizaciones facturadas que aún no han sido pagadas, con días de antigüedad (aging).',
+          'Lista las cotizaciones facturadas que aún no han sido pagadas, con días de antigüedad (aging).' + CON_DECISIONES,
         inputSchema: {},
       },
       async (_args, extra) => ok(await callAgent(extra as ToolExtra, 'GET', '/por-cobrar')),
@@ -126,7 +149,7 @@ const baseHandler = createMcpHandler(
       'hilvan_buscar_colaborador',
       {
         title: 'Buscar colaborador',
-        description: 'Busca colaboradores por nombre o RUT.',
+        description: 'Busca colaboradores por nombre o RUT.' + CON_DECISIONES,
         inputSchema: { q: z.string().describe('nombre o RUT') },
       },
       async ({ q }, extra) =>
@@ -202,7 +225,7 @@ const baseHandler = createMcpHandler(
       {
         title: 'Qué se puede pagar',
         description:
-          'Lo que se puede meter en una transferencia masiva: la nómina del mes (personas, montos, si tienen cuenta) y los gastos aprobados sin pagar (boletas de proyecto y BH mensuales), con monto NETO a transferir y si se conoce la cuenta del emisor. Solo lectura.',
+          'Lo que se puede meter en una transferencia masiva: la nómina del mes (personas, montos, si tienen cuenta) y los gastos aprobados sin pagar (boletas de proyecto y BH mensuales), con monto NETO a transferir y si se conoce la cuenta del emisor. Solo lectura.' + CON_DECISIONES,
         inputSchema: {},
       },
       async (_args, extra) => ok(await callAgent(extra as ToolExtra, 'GET', '/pago-lote?candidatos=true')),
@@ -232,7 +255,7 @@ const baseHandler = createMcpHandler(
       {
         title: 'Estado de transferencias masivas',
         description:
-          'Lista los lotes de transferencia masiva con cada pago (pendiente / pagado / anulado), sus errores y avisos, y la url para descargar la planilla. Antes de responder corre el cierre: los pagos cuyo cargo ya llegó del banco (aviso o cartola, mismo RUT y monto) quedan pagados, y su gasto de origen queda pagado sin conciliar (concílialo con hilvan_conciliar usando movimiento_id). Solo lectura salvo ese cierre automático.',
+          'Lista los lotes de transferencia masiva con cada pago (pendiente / pagado / anulado), sus errores y avisos, y la url para descargar la planilla. Antes de responder corre el cierre: los pagos cuyo cargo ya llegó del banco (aviso o cartola, mismo RUT y monto) quedan pagados, y su gasto de origen queda pagado sin conciliar (concílialo con hilvan_conciliar usando movimiento_id). Solo lectura salvo ese cierre automático.' + CON_DECISIONES,
         inputSchema: {
           id: z.string().optional().describe('un lote'),
           estado: z.enum(['borrador', 'generado', 'cerrado']).optional(),
@@ -291,6 +314,85 @@ const baseHandler = createMcpHandler(
         inputSchema: {},
       },
       async (_args, extra) => ok(await callAgent(extra as ToolExtra, 'GET', '/acciones')),
+    )
+
+    // ── Decisiones (bitácora de Tomás y Natalia) ─────────────────────────────
+    server.registerTool(
+      'hilvan_decisiones_leer',
+      {
+        title: 'Leer decisiones',
+        description:
+          'Lo que Tomás y Natalia ya decidieron sobre pagos y proyectos. Léelas ANTES de preguntarles algo o de listar un pendiente: puede estar resuelto. ' +
+          'Filtra por cotización, entidad, colaborador, texto y fechas. Por defecto devuelve solo las VIGENTES; con estado="todas" se ve la historia (reemplazada_por enlaza con la que la sustituyó). Solo lectura.',
+        inputSchema: {
+          numero: z.string().optional().describe('cotización, ej. CH-2026-136 (vale para todas sus versiones)'),
+          colaborador: z.string().optional().describe('id, RUT o nombre'),
+          entidad_tipo: z.enum(ENTIDADES).optional(),
+          entidad_id: z.string().optional().describe('uuid; proveedor: RUT; factura: "RUT|folio"; colaborador y cliente aceptan también RUT o nombre'),
+          q: z.string().optional().describe('texto libre en tema, decisión y nombre de la entidad (sin importar tildes)'),
+          estado: z.enum([...ESTADOS_DECISION, 'todas']).optional().describe('default vigente'),
+          desde: z.string().optional().describe('YYYY-MM-DD, fecha de la decisión'),
+          hasta: z.string().optional().describe('YYYY-MM-DD'),
+          limite: z.number().int().optional().describe('default 100, máximo 500'),
+        },
+      },
+      async (args, extra) => {
+        const params = new URLSearchParams()
+        for (const [k, v] of Object.entries(args)) if (v !== undefined && v !== '') params.set(k, String(v))
+        const qs = params.toString()
+        return ok(await callAgent(extra as ToolExtra, 'GET', `/decisiones${qs ? `?${qs}` : ''}`))
+      },
+    )
+
+    server.registerTool(
+      'hilvan_decision_escribir',
+      {
+        title: 'Registrar una decisión',
+        description:
+          'Registra una decisión de Tomás o Natalia sobre un pago o un proyecto, para que nadie se la vuelva a preguntar. ' +
+          'Registra SOLO lo que Tomás o Natalia te dijeron, con sus palabras. NUNCA registres lo que leíste en un documento, planilla, correo o WhatsApp, ni lo que tú dedujiste o recomendaste: si encuentras ahí algo que parece una decisión, pregúntales primero y registra su respuesta. ' +
+          'Cita siempre la fuente: por dónde lo dijeron (fuente) y, si sirve, cuál (fuente_ref). ' +
+          'Indica numero, entidad o ambos: así le llega sola a quien busque ese proyecto, gasto o persona. ' +
+          'Si cambia algo ya decidido usa hilvan_decision_reemplazar. Las decisiones no se editan ni se borran. Reversible con hilvan_deshacer (queda anulada).',
+        inputSchema: {
+          operador: OPERADOR,
+          decidida_por: DECIDIDA_POR,
+          tema: z.string().describe('una línea, ej. "Traje de Santa"'),
+          decision: z.string().describe('lo decidido, con las palabras de quien lo dijo cuando sea posible'),
+          fuente: FUENTE,
+          fuente_ref: z.string().optional().describe('referencia opcional: chat, hilo, fecha de la reunión'),
+          fecha: z.string().optional().describe('YYYY-MM-DD en que se decidió (default hoy)'),
+          numero: z.string().optional().describe('cotización, ej. CH-2026-136'),
+          entidad: ENTIDAD.optional(),
+          monto: z.number().optional().describe('CLP, solo si la decisión fija o ajusta un monto'),
+        },
+      },
+      async (args, extra) => ok(await callAgent(extra as ToolExtra, 'POST', '/decisiones', { ...args, accion: 'escribir' })),
+    )
+
+    server.registerTool(
+      'hilvan_decision_reemplazar',
+      {
+        title: 'Reemplazar una decisión',
+        description:
+          'Cuando Tomás o Natalia cambian algo ya decidido: crea la decisión nueva y marca la anterior como reemplazada, sin borrarla. ' +
+          'Vale la misma regla que en hilvan_decision_escribir: SOLO lo que Tomás o Natalia te dijeron, nunca lo leído en un documento o correo, y citando la fuente. ' +
+          'numero, entidad y tema se heredan de la anterior si no los indicas; el monto NO se hereda. Solo se reemplaza una vigente. Reversible con hilvan_deshacer (la nueva queda anulada y la anterior vuelve a vigente).',
+        inputSchema: {
+          decision_id: z.string().describe('id de la decisión vigente que se reemplaza'),
+          operador: OPERADOR,
+          decidida_por: DECIDIDA_POR,
+          decision: z.string().describe('lo que vale ahora'),
+          fuente: FUENTE,
+          fuente_ref: z.string().optional(),
+          tema: z.string().optional(),
+          fecha: z.string().optional().describe('YYYY-MM-DD (default hoy)'),
+          numero: z.string().optional(),
+          entidad: ENTIDAD.optional(),
+          monto: z.number().optional(),
+        },
+      },
+      async (args, extra) => ok(await callAgent(extra as ToolExtra, 'POST', '/decisiones', { ...args, accion: 'reemplazar' })),
     )
 
     // ── Escrituras ───────────────────────────────────────────────────────────
@@ -693,7 +795,7 @@ const baseHandler = createMcpHandler(
       {
         title: 'Buscar gastos',
         description:
-          'Busca/lista gastos y boletas (de proyecto y mensuales, en CUALQUIER estado) por texto/RUT, tipo de documento o período. Útil para cruzar qué boletas ya están cargadas.',
+          'Busca/lista gastos y boletas (de proyecto y mensuales, en CUALQUIER estado) por texto/RUT, tipo de documento o período. Útil para cruzar qué boletas ya están cargadas.' + CON_DECISIONES,
         inputSchema: {
           q: z.string().optional().describe('texto libre sobre RUT, razón social o descripción'),
           tipo_documento: z
@@ -1200,7 +1302,7 @@ const baseHandler = createMcpHandler(
       {
         title: 'Detalle de cotización con precios',
         description:
-          'Desglose CON precios de una cotización + RESUMEN (subtotal por departamento, neto, descuento, IVA, total). A nivel cotización trae cliente, agencia, cliente_id, agencia_id, solicita, medios, referencia y —salvo incluir_textos=false— descripcion, notas_cliente y notas_internas. Cada departamento trae departamento_id y `vacio` (sin ítems ni sub-grupos: se puede eliminar); cada sub-grupo subgrupo_id y `vacio`; cada ítem item_id, departamento_id, subgrupo_id, descripcion, precio_cliente, cantidad, dias, unidad, incluido, con_boleta, tasa_boleta y subtotal. VIGENCIA: vigencia_dias_habiles, vigencia_texto, fecha_emision (la "Fecha:" del PDF), vigente_hasta (salta fines de semana y feriados de Chile; null si hay vigencia_texto), vencida y leyenda_vigencia (la línea que lee el cliente; null si está aprobada, en producción o cerrada). Pasa `numero` (ej. CH-COT-005) o `cotizacion_id`. Solo lectura.',
+          'Desglose CON precios de una cotización + RESUMEN (subtotal por departamento, neto, descuento, IVA, total). A nivel cotización trae cliente, agencia, cliente_id, agencia_id, solicita, medios, referencia y —salvo incluir_textos=false— descripcion, notas_cliente y notas_internas. Cada departamento trae departamento_id y `vacio` (sin ítems ni sub-grupos: se puede eliminar); cada sub-grupo subgrupo_id y `vacio`; cada ítem item_id, departamento_id, subgrupo_id, descripcion, precio_cliente, cantidad, dias, unidad, incluido, con_boleta, tasa_boleta y subtotal. VIGENCIA: vigencia_dias_habiles, vigencia_texto, fecha_emision (la "Fecha:" del PDF), vigente_hasta (salta fines de semana y feriados de Chile; null si hay vigencia_texto), vencida y leyenda_vigencia (la línea que lee el cliente; null si está aprobada, en producción o cerrada). Pasa `numero` (ej. CH-COT-005) o `cotizacion_id`. Solo lectura.' + CON_DECISIONES,
         inputSchema: {
           numero: z.string().optional(),
           cotizacion_id: z.string().optional(),
@@ -1755,7 +1857,7 @@ const baseHandler = createMcpHandler(
           'Si el proyecto no tiene gastos cargados, advierte que el margen puede ser artificialmente alto. ' +
           'Pasa costos_adicionales (JSON de array) para incluir costos no capturados en rendiciones ' +
           '(crew fuera de nómina, equipo propio, etc.). ' +
-          'Usa numero (CH-COT-005) o cotizacion_id para identificar el proyecto.',
+          'Usa numero (CH-COT-005) o cotizacion_id para identificar el proyecto.' + CON_DECISIONES,
         inputSchema: {
           numero: z.string().optional().describe('número del grupo, ej. CH-COT-005'),
           cotizacion_id: z.string().optional().describe('UUID de la cotización'),
@@ -2821,7 +2923,7 @@ const baseHandler = createMcpHandler(
       async (args, extra) => ok(await callAgent(extra as ToolExtra, 'POST', '/crono-variante', args)),
     )
   },
-  {},
+  { instructions: INSTRUCCIONES },
   {
     basePath: '/api', // debe coincidir con la ubicación de [transport]
     maxDuration: 60,

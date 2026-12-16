@@ -38,6 +38,7 @@ import {
 import Link from 'next/link'
 import ItemModal from './ItemModal'
 import PanelFacturacion from './PanelFacturacion'
+import SeccionDecisiones from '@/components/decisiones/SeccionDecisiones'
 import DepBlock from './BloquesDepartamento'
 import PanelTotales from './PanelTotales'
 import { ordenar, renumerar, moverUnPuesto, insertarAntesDe, cambiosDeOrden, siguienteOrden } from '@/lib/orden'
@@ -763,6 +764,9 @@ export default function ConstructorCotizacion({ cotizacion: initial, tarifas, eq
 
           {/* ── FACTURACIÓN ── */}
           <PanelFacturacion cot={cot} setCot={setCot} />
+
+          {/* ── DECISIONES ── */}
+          <SeccionDecisiones tipo="cotizacion" id={cot.id} />
 
           {/* Departamentos */}
           {(cot.departamentos ?? []).map((dep, iDep, todosDep) => (

@@ -12,6 +12,7 @@ import {
 } from '@/app/actions/clientes'
 import { toastError } from '@/lib/toast'
 import { momento } from '@/lib/momentos'
+import SeccionDecisiones from '@/components/decisiones/SeccionDecisiones'
 import type {
   Proyecto,
   ProyectoTarea,
@@ -332,6 +333,8 @@ export default function FichaProyecto({
 
       {/* ─── Secciones ──────────────────────────────────────────────────── */}
       <div className="space-y-4">
+
+        <SeccionDecisiones tipo="proyecto" id={proyecto.id} />
 
         {/* MÉTRICAS */}
         <Seccion titulo="Métricas financieras" count={metricas.cotizaciones.length}>

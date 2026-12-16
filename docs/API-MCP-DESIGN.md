@@ -144,6 +144,7 @@ Cowork (en tu Mac) → MCP de Hilván (local, guarda el token) → HTTPS → app
 ### Lectura
 | Método | Ruta | Devuelve |
 |---|---|---|
+| GET | `/api/agent/decisiones?numero=&colaborador=&entidad_tipo=&entidad_id=&q=&estado=&desde=&hasta=&limite=` | `{total, decisiones:[…]}`; por defecto solo vigentes. `POST` con `accion: escribir \| reemplazar`. Ver `docs/decisiones.md` |
 | GET | `/api/agent/por-cobrar` | `[{cotizacion_id, numero, cliente, monto, fecha_factura_emitida, dias_aging}]` |
 | GET | `/api/agent/cotizaciones?q=` | `[{id, numero, cliente, estado, total, fecha_factura_emitida, fecha_pago_recibido}]` |
 | GET | `/api/agent/colaboradores?q=` | `[{id, nombre, rut}]` |

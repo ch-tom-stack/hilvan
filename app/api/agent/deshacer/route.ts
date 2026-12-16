@@ -6,6 +6,7 @@ import { esMatchTablaValida } from '@/lib/agent-conciliacion'
 import { recomputarObligacion, recomputarMovimiento } from '@/lib/agent-conciliacion-io'
 import { aplicar, type Op } from '@/lib/historial'
 import { cerrarPagos } from '@/lib/pagos-masivos-io'
+import { anularDecision } from '@/lib/decisiones-io'
 
 export const runtime = 'nodejs'
 
@@ -56,6 +57,9 @@ const TABLAS_DELETE = ['rendicion_mensual_gastos', 'rendicion_gastos', 'misiones
 //  - INVERSIONES: 'inversion-crear' borra la fila; 'inversion-editar' restaura
 //    payload.previo; 'gasto-a-inversion' reinserta el gasto (mismo id) y borra
 //    la inversión.
+//  - DECISIONES: 'decision-escribir' y 'decision-reemplazar' NO borran: la
+//    decisión queda `anulada` y la que había reemplazado vuelve a vigente.
+//    409 si ya fue reemplazada después (deshacer primero ese reemplazo).
 //  - Otras herramientas de gastos (insert): DELETE de la fila.
 //  - Pago de cotización (update): set fecha_pago_recibido = null.
 // Marca la acción como deshecha.
@@ -100,6 +104,15 @@ export async function POST(req: Request) {
     }
     await admin.from('agente_acciones').update({ deshecha: true }).eq('id', accion_id)
     return NextResponse.json({ ok: true, filas_restauradas: previo.length })
+  }
+
+  // ── Decisiones: se anulan, nunca se borran (borrar es solo de Tomás) ────────
+  if (accion.herramienta === 'decision-escribir' || accion.herramienta === 'decision-reemplazar') {
+    if (!accion.resultado_id) return NextResponse.json({ error: 'La acción no guardó la decisión' }, { status: 400 })
+    const r = await anularDecision(admin, accion.resultado_id)
+    if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status })
+    await admin.from('agente_acciones').update({ deshecha: true }).eq('id', accion_id)
+    return NextResponse.json({ ok: true, ...r.valor })
   }
 
   // ── Compaginados: crear → borra; editar → restaura las columnas previas ─────
