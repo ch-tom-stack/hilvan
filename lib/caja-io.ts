@@ -276,6 +276,8 @@ export interface VistaCaja {
   items: Item[]
   avisos: string[]
   por_revisar: PorRevisar[]
+  /** Los movimientos manuales tal como están guardados, para editarlos. */
+  manuales: Manual[]
 }
 
 /**
@@ -298,5 +300,5 @@ export async function armarCaja(admin: SupabaseClient, o: { caja?: Caja; hoy?: s
   }
   const fuera = items.filter(i => i.tipo === 'entrada' && !i.fecha)
   if (fuera.length) avisos.push(`${fuera.length} cobro${fuera.length === 1 ? '' : 's'} por ${formatCLP(fuera.reduce((t, i) => t + i.monto, 0))} no suma${fuera.length === 1 ? '' : 'n'}: están muy atrasados, sin fecha o parecen ya cobrados. Ponles una fecha para contarlos`)
-  return { hoy, caja, saldo, items, avisos: [...saldo.avisos, ...avisos], por_revisar }
+  return { hoy, caja, saldo, items, avisos: [...saldo.avisos, ...avisos], por_revisar, manuales: datos.manuales }
 }

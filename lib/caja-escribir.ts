@@ -259,11 +259,18 @@ export async function prepararSaldo(admin: SupabaseClient, p: PedidoSaldo, hoy: 
 // ── Factura cedida a factoring ───────────────────────────────────────────────
 
 export interface PedidoCedida {
-  factura: string; rut?: string; cesionario?: string; fecha_cesion?: string | null; monto_recibido?: number | null; retencion_pendiente?: number; retencion_fecha?: string | null
+  /** El id (la pantalla) o el número de factura, con el RUT si hace falta (el operador). */
+  id?: string; factura?: string; rut?: string; cesionario?: string; fecha_cesion?: string | null; monto_recibido?: number | null; retencion_pendiente?: number; retencion_fecha?: string | null
   retencion_recibida_el?: string | null; movimiento_id?: string | null; numero?: string | null; nota?: string | null; dicho_por?: string | null; quitar?: boolean
 }
 
 export async function prepararCedida(admin: SupabaseClient, p: PedidoCedida): Promise<Resultado<Plan>> {
+  if (p.id) {
+    const r = await una(admin, 'facturas_cedidas', 'id', texto(p.id))
+    if (!r.ok) return r
+    if (!r.valor) return mal('Esa factura cedida no existe', 404)
+    p = { ...p, factura: String(r.valor.folio), rut: String(r.valor.rut) }
+  }
   const folio = texto(p.factura).replace(/\D/g, '').replace(/^0+/, '')
   if (!folio) return mal('Falta el número de la factura')
   let rut = limpiarRut(p.rut)

@@ -747,10 +747,13 @@ export function proyectar(items: Item[], o: { saldo: number; hoy: string; dias: 
   }
 }
 
+/** Con el signo delante: −$200.000. */
+export const plata = (n: number) => (Math.round(n) < 0 ? `−${formatCLP(-n)}` : formatCLP(n))
+
 /** El resumen en una o dos frases, para el operador. */
 export function resumenTexto(p: Proyeccion, s: SaldoPartida): string {
-  const partes = [`Saldo hoy ${formatCLP(s.saldo)}${s.incompleto ? ' (incompleto: falta una cuenta)' : s.desactualizado ? ' (ajustado: el último saldo conocido está desactualizado)' : ''}.`]
-  partes.push(`Punto más bajo: ${formatCLP(p.minimo.saldo)} el ${fechaLarga(p.minimo.fecha)}.`)
+  const partes = [`Saldo hoy ${plata(s.saldo)}${s.incompleto ? ' (incompleto: falta una cuenta)' : s.desactualizado ? ' (ajustado: el último saldo conocido está desactualizado)' : ''}.`]
+  partes.push(`Punto más bajo: ${plata(p.minimo.saldo)} el ${fechaLarga(p.minimo.fecha)}.`)
   partes.push(p.primera_negativa ? `La caja queda en negativo desde el ${fechaLarga(p.primera_negativa)}.` : `No queda en negativo hasta el ${fechaLarga(p.hasta)}.`)
   if (p.proxima_grande) partes.push(`${p.margen < 0 ? `Faltan ${formatCLP(-p.margen)}` : `Sobran ${formatCLP(p.margen)}`} hasta la próxima entrada grande: ${formatCLP(p.proxima_grande.monto)} el ${fechaLarga(p.proxima_grande.fecha)} (${p.proxima_grande.concepto}).`)
   return partes.join(' ')

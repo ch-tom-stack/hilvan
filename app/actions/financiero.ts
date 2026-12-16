@@ -30,14 +30,9 @@ export type {
 } from './financiero-resultados'
 
 // ── Flujo de caja ─────────────────────────────────────────────────────────────
-export {
-  getDatosFlujo,
-  upsertAperturaCaja, cerrarPeriodoCaja,
-  agregarMovimientoFlujo, editarMovimientoFlujo, eliminarMovimientoFlujo,
-} from './financiero-flujo'
-export type {
-  OrigenMovimiento, MovimientoFlujo, CierreMesAnterior, DatosFlujo,
-} from './financiero-flujo'
+// (la proyección está en ./caja; acá, el cierre mensual)
+export { getCierreCaja, upsertAperturaCaja, cerrarPeriodoCaja } from './financiero-flujo'
+export type { CierreMesAnterior, DatosCierre } from './financiero-flujo'
 
 // ── Créditos y gastos fijos ───────────────────────────────────────────────────
 export {
