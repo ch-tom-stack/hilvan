@@ -116,7 +116,8 @@ describe('construirAlertas', () => {
     cuotas: [] as any[],
     hoy: '2026-06-15',
     resultadoDevengado: 1_000_000,
-    cajaAprox: 1_000_000,
+    flujoMes: 1_000_000,
+    saldoBancos: 1_000_000,
   }
 
   it('mes sano → sin alertas', () => {
@@ -153,7 +154,7 @@ describe('construirAlertas', () => {
   })
 
   it('mes en rojo y caja negativa → dos alertas alta', () => {
-    const r = construirAlertas({ ...base, resultadoDevengado: -500_000, cajaAprox: -200_000 })
+    const r = construirAlertas({ ...base, resultadoDevengado: -500_000, saldoBancos: -200_000 })
     expect(r.find((a) => a.tipo === 'mes_en_rojo')?.nivel).toBe('alta')
     expect(r.find((a) => a.tipo === 'caja_negativa')?.nivel).toBe('alta')
     expect(r.find((a) => a.tipo === 'mes_en_rojo')?.mensaje).toContain('-$500.000')
@@ -177,7 +178,7 @@ describe('construirRecomendaciones', () => {
     porPagarTotal: 0,
     nominaTotal: 0,
     proximaCuota: null as { credito: string | null; monto: number; fecha_vencimiento: string } | null,
-    cajaAprox: 10_000_000,
+    saldoBancos: 10_000_000,
     resultadoDevengado: 1_000_000,
     hoy: '2026-06-15',
   }
@@ -187,12 +188,16 @@ describe('construirRecomendaciones', () => {
   })
 
   it('compromisos cubiertos por caja → info; descubiertos → alta', () => {
-    const cubierto = construirRecomendaciones({ ...base, porPagarTotal: 610_425, nominaTotal: 1_600_000, cajaAprox: 5_000_000 })
+    const cubierto = construirRecomendaciones({ ...base, porPagarTotal: 610_425, nominaTotal: 1_600_000, saldoBancos: 5_000_000 })
     const c = cubierto.find((r) => r.tipo === 'compromisos_mes')
     expect(c?.prioridad).toBe('info')
     expect(c?.mensaje).toContain('cubierto')
 
-    const corto = construirRecomendaciones({ ...base, porPagarTotal: 610_425, nominaTotal: 1_600_000, cajaAprox: 1_000_000 })
+    const sinSaldo = construirRecomendaciones({ ...base, porPagarTotal: 610_425, saldoBancos: null })
+    expect(sinSaldo[0]).toMatchObject({ prioridad: 'media' })
+    expect(sinSaldo[0].mensaje).toContain('Falta el saldo')
+
+    const corto = construirRecomendaciones({ ...base, porPagarTotal: 610_425, nominaTotal: 1_600_000, saldoBancos: 1_000_000 })
     const c2 = corto.find((r) => r.tipo === 'compromisos_mes')
     expect(c2?.prioridad).toBe('alta')
     expect(c2?.mensaje).toContain('faltarían')
@@ -220,7 +225,7 @@ describe('construirRecomendaciones', () => {
   it('ordena por prioridad: alta → media → info', () => {
     const r = construirRecomendaciones({
       ...base,
-      porPagarTotal: 100, nominaTotal: 0, cajaAprox: 999_999_999, // compromisos info
+      porPagarTotal: 100, nominaTotal: 0, saldoBancos: 999_999_999, // compromisos info
       porFacturarTotal: 200, // media
       resultadoDevengado: -1, // alta
     })

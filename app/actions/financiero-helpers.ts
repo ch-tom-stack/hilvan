@@ -56,8 +56,8 @@ export const COT_COBRAR_SELECT = `
   fecha_factura_emitida, fecha_pago_recibido, numero_factura,
   cliente_nombre_libre, cliente_final, agencia_nombre_libre, fecha_respuesta_cliente,
   grupo:cotizacion_grupos(numero_base),
-  cliente:clientes!cliente_id(nombre),
-  agencia:clientes!agencia_id(nombre),
+  cliente:clientes!cliente_id(nombre, rut),
+  agencia:clientes!agencia_id(nombre, rut),
   departamentos:cotizacion_departamentos(
     subgrupos:cotizacion_subgrupos(
       items:cotizacion_items(precio_cliente, cantidad, dias, incluido, descuento_item, descuento_item_tipo, subgrupo_id)

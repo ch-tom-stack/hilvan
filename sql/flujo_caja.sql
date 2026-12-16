@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS public.caja_ajustes (
   id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   clave        text NOT NULL UNIQUE CHECK (length(clave) BETWEEN 3 AND 200),
   fecha        date,                         -- fecha comprometida
-  monto        bigint CHECK (monto >= 0),    -- reemplaza el monto estimado
+  monto        bigint CHECK (monto >= 0),    -- monto del mes (recurrentes) o lo pagado si ya se resolvió
   estado       text CHECK (estado IN ('confirmado', 'estimado', 'por_confirmar')),
   resuelto_el  date,                         -- ya se pagó o se cobró ese día: sale de la proyección
   nota         text,
@@ -124,9 +124,9 @@ VALUES
    'Preaprobada el 5-nov. El 9-dic Fingo avisó que el cliente pagó; falta que depositen la retención.', 'Tomás')
 ON CONFLICT (rut, folio) DO NOTHING;
 
-INSERT INTO public.caja_ajustes (clave, fecha, resuelto_el, estado, nota, dicho_por) VALUES
-  ('factura:76580333-0|191', '2026-12-18', NULL, 'confirmado', 'Republik paga la 191 el viernes 18', 'Tomás'),
-  ('f29:2026-11', NULL, '2026-12-12', NULL, 'Tomás transfirió $6.267.358 al contador por los impuestos de noviembre', 'Tomás')
+INSERT INTO public.caja_ajustes (clave, fecha, resuelto_el, monto, estado, nota, dicho_por) VALUES
+  ('factura:76580333-0|191', '2026-12-18', NULL, NULL, 'confirmado', 'Republik paga la 191 el viernes 18', 'Tomás'),
+  ('f29:2026-11', NULL, '2026-12-12', 6267358, NULL, 'Tomás transfirió $6.267.358 al contador por los impuestos de noviembre', 'Tomás')
 ON CONFLICT (clave) DO NOTHING;
 
 -- F29 de septiembre observado: rectificación con un pago chico. No hay fecha ni

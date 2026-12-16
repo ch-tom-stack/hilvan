@@ -10,6 +10,7 @@ export const MATCH_TABLAS = [
   'rendicion_mensual_gastos',
   'gastos_fijos_cuotas',
   'cotizaciones',
+  'flujo_caja_manual', // planificado en el flujo de caja (una indemnización, un reembolso)
 ] as const
 
 export type MatchTabla = (typeof MATCH_TABLAS)[number]
@@ -51,7 +52,7 @@ export function normalizarAsignaciones(
     if (!esMatchTablaValida(a.match_tabla)) {
       return {
         ok: false,
-        error: `${etq}: match_tabla inválida (rendicion_gastos | rendicion_mensual_gastos | gastos_fijos_cuotas | cotizaciones)`,
+        error: `${etq}: match_tabla inválida (rendicion_gastos | rendicion_mensual_gastos | gastos_fijos_cuotas | cotizaciones | flujo_caja_manual)`,
       }
     }
     if (typeof a.match_id !== 'string' || !a.match_id.trim()) {
@@ -90,9 +91,11 @@ export function normalizarAsignaciones(
  * Coherencia tipo de movimiento ↔ tabla de match.
  * - 'abono' (entrada de dinero) solo concilia con 'cotizaciones' (un pago recibido).
  * - 'cargo' (salida de dinero) solo concilia con las tres tablas de gasto/obligación.
+ * - 'flujo_caja_manual' puede ser entrada o salida: eso lo revisa `revisarManual` con la fila.
  * Devuelve null si calza, o un string con el motivo del rechazo.
  */
 export function validarCoherencia(tipo: TipoMovimiento, matchTabla: MatchTabla): string | null {
+  if (matchTabla === 'flujo_caja_manual') return null
   if (tipo === 'abono') {
     if (matchTabla !== 'cotizaciones') {
       return `un movimiento 'abono' (entrada) solo concilia con 'cotizaciones', no con '${matchTabla}'`
@@ -121,6 +124,8 @@ export function patchPago(matchTabla: MatchTabla, fechaPago: string): Record<str
       return { pagada: true, fecha_pago: fechaPago }
     case 'cotizaciones':
       return { fecha_pago_recibido: fechaPago }
+    case 'flujo_caja_manual':
+      return { fecha_pago: fechaPago }
   }
 }
 
@@ -134,6 +139,8 @@ export function columnasPrevio(matchTabla: MatchTabla): string {
       return 'id, pagada, fecha_pago'
     case 'cotizaciones':
       return 'id, fecha_pago_recibido'
+    case 'flujo_caja_manual':
+      return 'id, fecha_pago'
   }
 }
 
@@ -171,5 +178,7 @@ export function patchRestaurar(
       return { pagada: previo?.pagada ?? false, fecha_pago: previo?.fecha_pago ?? null }
     case 'cotizaciones':
       return { fecha_pago_recibido: previo?.fecha_pago_recibido ?? null }
+    case 'flujo_caja_manual':
+      return { fecha_pago: previo?.fecha_pago ?? null }
   }
 }

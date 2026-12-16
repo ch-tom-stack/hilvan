@@ -10,6 +10,8 @@ import { anularDecision } from '@/lib/decisiones-io'
 
 export const runtime = 'nodejs'
 
+const HERRAMIENTAS_CAJA = new Set(['caja-fijar-fecha', 'caja-movimiento-manual', 'caja-saldo', 'factura-cedida', 'cliente-plazo'])
+
 // Tablas cuyo gasto se revierte borrando la fila creada (aplica SOLO para inserts,
 // no para ediciones como 'gasto-fecha' que usa UPDATE).
 const TABLAS_DELETE = ['rendicion_mensual_gastos', 'rendicion_gastos', 'misiones']
@@ -187,6 +189,16 @@ export async function POST(req: Request) {
     const payload = accion.payload as { op?: Op } | null
     if (!payload?.op) return NextResponse.json({ error: 'La acción no guardó qué cambió' }, { status: 400 })
     const fallo = await aplicar(admin, [payload.op], 'deshacer')
+    if (fallo) return NextResponse.json({ error: `No se pudo deshacer: ${fallo}` }, { status: 409 })
+    await admin.from('agente_acciones').update({ deshecha: true }).eq('id', accion_id)
+    return NextResponse.json({ ok: true })
+  }
+
+  // ── Flujo de caja (y el plazo de pago del cliente): todo guarda sus ops ─────
+  if (HERRAMIENTAS_CAJA.has(accion.herramienta)) {
+    const payload = accion.payload as { ops?: Op[] } | null
+    if (!payload?.ops?.length) return NextResponse.json({ error: 'La acción no guardó qué cambió' }, { status: 400 })
+    const fallo = await aplicar(admin, payload.ops, 'deshacer')
     if (fallo) return NextResponse.json({ error: `No se pudo deshacer: ${fallo}` }, { status: 409 })
     await admin.from('agente_acciones').update({ deshecha: true }).eq('id', accion_id)
     return NextResponse.json({ ok: true })

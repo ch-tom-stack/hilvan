@@ -11,6 +11,7 @@ import {
   totalDeObligacion,
   recomputarObligacion,
   recomputarMovimiento,
+  revisarManual,
 } from '@/lib/agent-conciliacion-io'
 
 export const runtime = 'nodejs'
@@ -26,7 +27,8 @@ export const runtime = 'nodejs'
 //     | match_tabla + match_id                            ← forma 1:1 (retrocompat)
 //     fecha_pago? }                                       ← YYYY-MM-DD, default = fecha del movimiento
 //
-//   - match_tabla ∈ {rendicion_gastos, rendicion_mensual_gastos, gastos_fijos_cuotas, cotizaciones}.
+//   - match_tabla ∈ {rendicion_gastos, rendicion_mensual_gastos, gastos_fijos_cuotas, cotizaciones,
+//     flujo_caja_manual (solo lo planificado en la caja)}.
 //   - El movimiento debe existir, NO estar conciliado y NO tener asignaciones previas
 //     (si las tiene, primero hilvan_deshacer esa conciliación).
 //   - Coherencia tipo↔match (por asignación): 'abono' ↔ cotizaciones; 'cargo' ↔ las otras tres.
@@ -111,6 +113,10 @@ export async function POST(req: Request) {
   for (const a of lista) {
     const incoherencia = validarCoherencia(mov.tipo as TipoMovimiento, a.match_tabla)
     if (incoherencia) return NextResponse.json({ error: incoherencia }, { status: 400 })
+    if (a.match_tabla === 'flujo_caja_manual') {
+      const motivo = await revisarManual(admin, a.match_id, mov.tipo as TipoMovimiento)
+      if (motivo) return NextResponse.json({ error: motivo }, { status: 400 })
+    }
     const t = await totalDeObligacion(admin, a.match_tabla, a.match_id)
     if (!t.ok) return NextResponse.json({ error: t.error }, { status: 404 })
   }

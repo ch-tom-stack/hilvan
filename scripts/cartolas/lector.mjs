@@ -249,8 +249,8 @@ export const FUENTE_BE = 'BancoEstado'
 // Chequeras BancoEstado que se importan. La de Casa Hiedra EIRL (77.956.984-5, la otra
 // entidad emisora) va con fuente y prefijo propios para no mezclarse con la empresa.
 export const CHEQUERAS_BANCOESTADO = {
-  [CUENTA_BANCOESTADO]: { rut: '771511171', fuente: FUENTE_BE, prefijo: 'BE' },
-  '90277664967': { rut: '779569845', fuente: 'BancoEstado Casa Hiedra EIRL', prefijo: 'BEE' },
+  [CUENTA_BANCOESTADO]: { rut: '771511171', fuente: FUENTE_BE, prefijo: 'BE', cuenta: 'bancoestado' },
+  '90277664967': { rut: '779569845', fuente: 'BancoEstado Casa Hiedra EIRL', prefijo: 'BEE', cuenta: 'eirl_cultural' },
 }
 
 export function leerCartolaBancoEstado({ resumen, registros }) {
@@ -322,6 +322,16 @@ export function leerCartolaBancoEstado({ resumen, registros }) {
       Math.abs(saldoInicial + abonos - cargos - saldoFinal) < 0.5,
     filas,
   }
+}
+
+// Saldo con que termina una cartola, para el flujo de caja: el punto de partida de
+// la proyección. La de BancoEstado no dice a qué fecha está su saldo: es el que
+// queda después de su última fila.
+export const saldoSantander = (c) => ({ cuenta: 'santander', fecha: c.hasta, saldo: Math.round(c.saldoFinal) })
+export function saldoBancoEstado(b) {
+  const cfg = CHEQUERAS_BANCOESTADO[b.cuenta]
+  const fecha = b.filas.map((f) => f.fecha).sort().at(-1)
+  return cfg && fecha ? { cuenta: cfg.cuenta, fecha, saldo: Math.round(b.saldoFinal) } : null
 }
 
 // ── Cruce contra lo que ya está en Hilván ────────────────────────────────────

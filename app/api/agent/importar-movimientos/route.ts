@@ -4,6 +4,8 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { registrarAccion } from '@/lib/agent-audit'
 import { leerAvisoSantander, type CuentaVista } from '@/lib/pagos-masivos'
 import { cerrarPagos, guardarCuentas } from '@/lib/pagos-masivos-io'
+import { ejecutar, prepararSaldo } from '@/lib/caja-escribir'
+import { hoyEnChile } from '@/lib/caja-io'
 
 export const runtime = 'nodejs'
 
@@ -18,6 +20,10 @@ export const runtime = 'nodejs'
 // Se lee aunque el movimiento ya existiera. Después de insertar se corre el
 // cierre de transferencias masivas: los pagos pendientes de un lote cuyo cargo
 // acaba de llegar quedan pagados.
+//
+// saldos = [{cuenta: 'santander'|'bancoestado'|'eirl_cultural', fecha, saldo}]: el
+// saldo con que termina la cartola. Es el punto de partida del flujo de caja. Se
+// guarda aunque no haya movimientos nuevos y no aborta la importación.
 //
 // Robustez (auditoría jun 2026):
 //   - Se VALIDA y parsea TODA fila ANTES de la primera escritura. Si alguna es
@@ -40,8 +46,9 @@ export async function POST(req: Request) {
   // cartola) — no se importan como movimiento, solo alimentan el directorio.
   const movimientos = Array.isArray(body?.movimientos) ? body.movimientos : []
   const avisosSueltos = Array.isArray(body?.avisos) ? body.avisos : []
-  if (movimientos.length === 0 && avisosSueltos.length === 0) {
-    return NextResponse.json({ error: 'Falta movimientos (array no vacío) o avisos' }, { status: 400 })
+  const saldos = Array.isArray(body?.saldos) ? body.saldos : []
+  if (movimientos.length === 0 && avisosSueltos.length === 0 && saldos.length === 0) {
+    return NextResponse.json({ error: 'Falta movimientos (array no vacío), avisos o saldos' }, { status: 400 })
   }
 
   // ── 1. Validar y preparar TODAS las filas (sin escribir) ────────────────────
@@ -194,7 +201,18 @@ export async function POST(req: Request) {
     console.error('[importar-movimientos] cierre:', cierre.error)
   }
 
+  // ── 6. Saldo con que termina la cartola (tampoco aborta) ────────────────────
+  const saldosGuardados: string[] = []
+  for (const s of saldos) {
+    const p = await prepararSaldo(admin, { cuenta: s?.cuenta, fecha: s?.fecha, saldo: s?.saldo, origen: 'cartola' }, hoyEnChile())
+    if (!p.ok) { if (!p.sin_cambios) saldosGuardados.push(`No se guardó: ${p.error}`); continue }
+    const r = await ejecutar(admin, p.valor)
+    await registrarAccion({ herramienta: 'caja-saldo', payload: { descripcion: p.valor.descripcion, ops: r.ok ? r.valor.ops : [] }, resultado_tabla: 'saldos_bancarios', resultado_id: r.ok ? r.valor.id : null, ok: r.ok, error: r.ok ? null : r.error })
+    saldosGuardados.push(r.ok ? p.valor.descripcion : `No se guardó: ${r.error}`)
+  }
+
   return NextResponse.json({
+    ...(saldosGuardados.length ? { saldos: saldosGuardados } : {}),
     creados: creados.length,
     duplicados_saltados: saltados.length,
     detalle: { cargos, abonos },

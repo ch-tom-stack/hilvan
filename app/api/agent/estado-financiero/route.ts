@@ -3,6 +3,7 @@ import { requireAgentToken } from '@/lib/agent-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { COT_COBRAR_SELECT, calcularTotalCot, clienteCot } from '@/app/actions/financiero-helpers'
 import { _getNomina } from '@/app/actions/financiero-config'
+import { armarCaja, leerCedidas, manualesRealizados } from '@/lib/caja-io'
 import { calcularRetencion } from '@/types'
 import {
   normalizarPeriodo,
@@ -53,7 +54,8 @@ export async function GET(req: Request) {
     { data: gastosProy, error: errProy },
     { data: gastosMens, error: errMens },
     { data: cuotas, error: errCuotas },
-    { data: flujo, error: errFlujo },
+    { filas: flujo, error: eFlujo },
+    cedidas,
   ] = await Promise.all([
     // Facturadas dentro del período (para facturado_periodo).
     admin
@@ -97,15 +99,12 @@ export async function GET(req: Request) {
       .order('fecha_vencimiento', { ascending: true }),
 
     // Flujo de caja manual del período.
-    admin
-      .from('flujo_caja_manual')
-      .select('id, descripcion, monto, fecha, tipo')
-      .gte('fecha', inicio)
-      .lt('fecha', finExcl),
+    manualesRealizados(admin, inicio, finExcl),
+    leerCedidas(admin),
   ])
 
   const firstErr =
-    errFact || errCobrar || errProy || errMens || errCuotas || errFlujo
+    errFact || errCobrar || errProy || errMens || errCuotas || (eFlujo ? { message: eFlujo } : null) || (cedidas.error ? { message: cedidas.error } : null)
   if (firstErr) return NextResponse.json({ error: firstErr.message }, { status: 500 })
 
   // ── Panorama completo: por facturar, por pagar (deuda real), deuda de crédito
@@ -171,7 +170,7 @@ export async function GET(req: Request) {
   )
 
   const hoy = new Date()
-  const porCobrarItems = (cotPorCobrar ?? []).map((c: any) => {
+  const porCobrarItems = (cotPorCobrar ?? []).filter((c: any) => !cedidas.es(c)).map((c: any) => {
     const dias = Math.floor(
       (hoy.getTime() - new Date(c.fecha_factura_emitida).getTime()) / 86400000,
     )
@@ -256,7 +255,7 @@ export async function GET(req: Request) {
   const cuotasPendientes = totalCuotas - cuotasPagadas
 
   // ── Por facturar: aprobado/en producción sin factura (plata lista para facturar) ──
-  const porFacturarItems = (cotPorFacturar ?? []).map((c: any) => {
+  const porFacturarItems = (cotPorFacturar ?? []).filter((c: any) => !cedidas.es(c)).map((c: any) => {
     const ref = c.fecha_respuesta_cliente
     const dias = ref ? Math.floor((hoy.getTime() - new Date(ref).getTime()) / 86400000) : null
     return {
@@ -312,7 +311,18 @@ export async function GET(req: Request) {
 
   // ── Resumen ─────────────────────────────────────────────────────────────────
   const resultado_devengado = facturado_periodo - egresosTotal
-  const caja_aprox = cobrado_periodo + flujoEntradas - egresosPagado - flujoSalidas
+  // Lo que entró menos lo que salió en el mes. NO es la plata que hay.
+  const flujo_del_mes = cobrado_periodo + flujoEntradas - egresosPagado - flujoSalidas
+  // La plata que hay: el último saldo conocido de los bancos, ajustado a hoy.
+  let saldo: { saldo: number; fecha: string | null; desactualizado: boolean; incompleto: boolean; avisos: string[] } | null = null
+  let saldo_error: string | undefined
+  try {
+    const s = (await armarCaja(admin, { decisiones: false })).saldo
+    saldo = { saldo: s.saldo, fecha: s.fecha, desactualizado: s.desactualizado, incompleto: s.incompleto, avisos: s.avisos }
+  } catch (e) {
+    saldo_error = e instanceof Error ? e.message : String(e)
+  }
+  const saldoBancos = saldo && !saldo.incompleto ? Math.round(saldo.saldo) : null
 
   const hoyISO = hoy.toISOString().slice(0, 10)
 
@@ -322,7 +332,8 @@ export async function GET(req: Request) {
     cuotas: cuotasItems,
     hoy: hoyISO,
     resultadoDevengado: Math.round(resultado_devengado),
-    cajaAprox: Math.round(caja_aprox),
+    flujoMes: Math.round(flujo_del_mes),
+    saldoBancos,
   })
 
   // ── Recomendaciones (acciones: qué hacer) ───────────────────────────────────
@@ -335,7 +346,7 @@ export async function GET(req: Request) {
     porPagarTotal: Math.round(porPagarTotal),
     nominaTotal: Math.round(nominaTotal),
     proximaCuota,
-    cajaAprox: Math.round(caja_aprox),
+    saldoBancos,
     resultadoDevengado: Math.round(resultado_devengado),
     hoy: hoyISO,
   })
@@ -407,7 +418,9 @@ export async function GET(req: Request) {
     },
     resumen: {
       resultado_devengado: Math.round(resultado_devengado),
-      caja_aprox: Math.round(caja_aprox),
+      flujo_del_mes: Math.round(flujo_del_mes),
+      saldo_bancos: saldo,
+      ...(saldo_error ? { saldo_error } : {}),
     },
   })
 }

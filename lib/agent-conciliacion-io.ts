@@ -12,6 +12,8 @@ import {
 } from '@/lib/agent-conciliacion'
 import { COT_COBRAR_SELECT, calcularTotalCot } from '@/app/actions/financiero-helpers'
 import { calcularRetencion } from '@/lib/rendiciones-calc'
+import { totalFacturaCompra } from '@/lib/caja'
+import { claveFactura } from '@/lib/decisiones'
 
 /**
  * Total que debe FLUIR POR EL BANCO para considerar cubierta la obligación.
@@ -21,6 +23,10 @@ import { calcularRetencion } from '@/lib/rendiciones-calc'
  *    boletas de honorarios, donde lo que se transfiere al colaborador es el NETO
  *    (bruto − retención). La retención se paga al SII por separado, así que la
  *    boleta queda saldada con el colaborador al transferir el neto.
+ *  - facturas de proveedor: en los proyectos se cargan por el NETO y por el banco
+ *    sale el total con IVA. Si la factura está en el SII se usa ese total (en
+ *    proporción, si está repartida en varios gastos); si no está, el monto cargado.
+ *  - flujo_caja_manual: el monto planificado.
  */
 export async function totalDeObligacion(
   admin: SupabaseClient,
@@ -37,7 +43,7 @@ export async function totalDeObligacion(
     if (!data) return { ok: false, error: `cotización ${id} no encontrada` }
     return { ok: true, total: Math.round(calcularTotalCot(data)) }
   }
-  if (tabla === 'gastos_fijos_cuotas') {
+  if (tabla === 'gastos_fijos_cuotas' || tabla === 'flujo_caja_manual') {
     const { data, error } = await admin.from(tabla).select('monto').eq('id', id).maybeSingle()
     if (error) return { ok: false, error: error.message }
     if (!data) return { ok: false, error: `fila ${id} no encontrada en ${tabla}` }
@@ -46,12 +52,12 @@ export async function totalDeObligacion(
   // rendicion_gastos | rendicion_mensual_gastos
   const { data, error } = await admin
     .from(tabla)
-    .select('monto, tipo_documento, fecha_documento')
+    .select('monto, tipo_documento, fecha_documento, rut_emisor, folio')
     .eq('id', id)
     .maybeSingle()
   if (error) return { ok: false, error: error.message }
   if (!data) return { ok: false, error: `fila ${id} no encontrada en ${tabla}` }
-  const g = data as { monto: number; tipo_documento: string | null; fecha_documento: string | null }
+  const g = data as { monto: number; tipo_documento: string | null; fecha_documento: string | null; rut_emisor: string | null; folio: string | null }
   if (g.tipo_documento === 'boleta') {
     const { neto } = calcularRetencion({
       monto: g.monto ?? 0,
@@ -60,7 +66,40 @@ export async function totalDeObligacion(
     })
     return { ok: true, total: Math.round(neto) }
   }
+  const clave = g.tipo_documento === 'factura' && g.monto > 0 ? claveFactura(g.rut_emisor, g.folio) : null
+  if (clave) {
+    const [sii, proy, mens] = await Promise.all([
+      admin.from('sii_documentos').select('rut_emisor, folio, neto, total, anulada').eq('fuente', 'rcv_compra').eq('tipo_documento', 'factura').eq('folio', g.folio!),
+      admin.from('rendicion_gastos').select('rut_emisor, folio, monto, tipo_documento').eq('folio', g.folio!),
+      admin.from('rendicion_mensual_gastos').select('rut_emisor, folio, monto, tipo_documento').eq('folio', g.folio!),
+    ])
+    const eF = sii.error ?? proy.error ?? mens.error
+    if (eF) return { ok: false, error: eF.message }
+    const doc = ((sii.data ?? []) as any[]).find(d => !d.anulada && claveFactura(d.rut_emisor, d.folio) === clave)
+    if (doc) {
+      const cargado = ([...(proy.data ?? []), ...(mens.data ?? [])] as any[])
+        .filter(x => x.tipo_documento === 'factura' && claveFactura(x.rut_emisor, x.folio) === clave).reduce((t, x) => t + (x.monto ?? 0), 0)
+      const r = totalFacturaCompra(g.monto, cargado, { neto: Number(doc.neto) || 0, total: Number(doc.total) || 0 })
+      // Si lo cargado no calza ni con el neto ni con el total, no se adivina.
+      return { ok: true, total: r.estimado ? Math.round(g.monto) : r.total }
+    }
+  }
   return { ok: true, total: Math.round(g.monto ?? 0) }
+}
+
+/**
+ * Un movimiento manual de la caja solo se concilia si está planificado (no uno ya
+ * realizado, que nació de otro movimiento), no se repite, y va en el mismo sentido.
+ */
+export async function revisarManual(admin: SupabaseClient, id: string, tipo: 'cargo' | 'abono'): Promise<string | null> {
+  const { data, error } = await admin.from('flujo_caja_manual').select('*').eq('id', id).maybeSingle()
+  if (error) return error.message
+  const m = data as any
+  if (!m) return `movimiento manual ${id} no encontrado`
+  if (m.repite_mensual) return 'Se repite cada mes: marca como resuelto el mes que se pagó con hilvan_caja_fijar_fecha'
+  if ((m.estado ?? 'realizado') === 'realizado') return 'Ese movimiento ya está registrado como realizado'
+  if (m.tipo !== (tipo === 'abono' ? 'entrada' : 'salida')) return `Es una ${m.tipo} y el movimiento del banco es un ${tipo}`
+  return null
 }
 
 /**
@@ -95,6 +134,10 @@ export async function etiquetaObligacion(
     if (!data) return `cuota ${id}`
     const nombre = (data as any).gasto_fijo?.nombre ?? 'Crédito'
     return `${nombre} cuota ${(data as any).numero_cuota ?? '?'}`
+  }
+  if (tabla === 'flujo_caja_manual') {
+    const { data } = await admin.from(tabla).select('descripcion').eq('id', id).maybeSingle()
+    return (data as any)?.descripcion ?? `movimiento manual ${id}`
   }
   // rendicion_gastos | rendicion_mensual_gastos
   const { data } = await admin

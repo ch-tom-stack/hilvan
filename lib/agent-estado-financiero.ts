@@ -123,14 +123,18 @@ export interface Alerta {
  *  - cuota_vencida / cuota_proxima: cuotas de crédito impagas vencidas (alta) o
  *    por vencer en el período (media).
  *  - mes_en_rojo: resultado devengado negativo (alta).
- *  - caja_negativa: caja aproximada negativa (alta).
+ *  - caja_negativa: saldo de los bancos negativo (alta).
+ *  - flujo_negativo: en el mes salió más de lo que entró (media).
  */
 export function construirAlertas(input: {
   porCobrar: { numero: string | null; cliente: string; monto: number; dias_aging: number }[]
   cuotas: { credito: string | null; monto: number; fecha_vencimiento: string; pagada: boolean }[]
   hoy: string // YYYY-MM-DD
   resultadoDevengado: number
-  cajaAprox: number
+  /** Lo que entró menos lo que salió en el mes. */
+  flujoMes: number
+  /** La plata que hay en los bancos; null si no se sabe. */
+  saldoBancos: number | null
 }): Alerta[] {
   const alertas: Alerta[] = []
 
@@ -192,12 +196,20 @@ export function construirAlertas(input: {
   }
 
   // ── Caja negativa ───────────────────────────────────────────────────────────
-  if (input.cajaAprox < 0) {
+  if (input.saldoBancos !== null && input.saldoBancos < 0) {
     alertas.push({
       nivel: 'alta',
       tipo: 'caja_negativa',
-      monto: input.cajaAprox,
-      mensaje: `Caja aproximada negativa: -${formatCLP(Math.abs(input.cajaAprox))}`,
+      monto: input.saldoBancos,
+      mensaje: `Saldo de los bancos negativo: -${formatCLP(Math.abs(input.saldoBancos))}`,
+    })
+  }
+  if (input.flujoMes < 0) {
+    alertas.push({
+      nivel: 'media',
+      tipo: 'flujo_negativo',
+      monto: input.flujoMes,
+      mensaje: `En el mes salieron ${formatCLP(Math.abs(input.flujoMes))} más de lo que entró`,
     })
   }
 
@@ -235,13 +247,13 @@ export function construirRecomendaciones(input: {
   porPagarTotal: number // neto
   nominaTotal: number
   proximaCuota: { credito: string | null; monto: number; fecha_vencimiento: string } | null
-  cajaAprox: number
+  saldoBancos: number | null
   resultadoDevengado: number
   hoy: string // YYYY-MM-DD
 }): Recomendacion[] {
   const recs: Recomendacion[] = []
 
-  // ── Compromisos del mes vs caja aproximada ──────────────────────────────────
+  // ── Compromisos del mes vs saldo de los bancos ──────────────────────────────────
   const cuotaMonto = input.proximaCuota?.monto ?? 0
   const compromisos = input.porPagarTotal + input.nominaTotal + cuotaMonto
   if (compromisos > 0) {
@@ -250,13 +262,13 @@ export function construirRecomendaciones(input: {
       input.nominaTotal > 0 ? `nómina ${formatCLP(input.nominaTotal)}` : null,
       cuotaMonto > 0 ? `cuota ${formatCLP(cuotaMonto)}` : null,
     ].filter(Boolean)
-    const falta = compromisos - input.cajaAprox
-    const cubre = input.cajaAprox >= compromisos
+    const saldo = input.saldoBancos
+    const cubre = saldo !== null && saldo >= compromisos
     recs.push({
-      prioridad: cubre ? 'info' : 'alta',
+      prioridad: cubre ? 'info' : saldo === null ? 'media' : 'alta',
       tipo: 'compromisos_mes',
       monto: compromisos,
-      mensaje: `Compromisos próximos ${formatCLP(compromisos)} (${partes.join(' + ')}) vs caja aprox ${formatCLP(input.cajaAprox)} → ${cubre ? 'cubierto' : `ajustado, faltarían ${formatCLP(falta)}`}. Provisiona caja.`,
+      mensaje: `Compromisos próximos ${formatCLP(compromisos)} (${partes.join(' + ')})${saldo === null ? '. Falta el saldo de los bancos para saber si alcanza' : ` vs saldo ${formatCLP(saldo)} → ${cubre ? 'cubierto' : `ajustado, faltarían ${formatCLP(compromisos - saldo)}`}`}. Provisiona caja.`,
     })
   }
 

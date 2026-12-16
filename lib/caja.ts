@@ -140,7 +140,11 @@ export interface Manual {
   repite_mensual: boolean; repite_hasta: string | null; nota: string | null; dicho_por: string | null
 }
 /** Algo marcado como pagado o cobrado en Hilván sin su movimiento del banco. */
-export interface Marcado { tipo: 'entrada' | 'salida'; fecha: string; monto: number; concepto: string; caja: Caja }
+export interface Marcado {
+  tipo: 'entrada' | 'salida'; fecha: string; monto: number; concepto: string; caja: Caja
+  /** Marcado a mano en la caja: su movimiento puede estar ya conciliado con otra cosa. */
+  suelto?: boolean
+}
 export interface BaseF29 { periodo: string; fuente: 'sii' | 'hilvan'; debito: number; credito: number; neto_ventas: number; retencion: number; importado: string | null }
 
 export interface DatosCaja {
@@ -278,10 +282,10 @@ export function saldoDePartida(d: Pick<DatosCaja, 'hoy' | 'caja' | 'saldos' | 'm
     // caja, salvo que ya haya un movimiento igual sin conciliar (sería el mismo).
     const marcados: Marcado[] = []
     if (cuenta === cuentas[0]) {
-      const libres = d.movimientos.filter(m => !m.conciliado && cuentaDeFuente(m.fuente) !== null)
+      const libres = d.movimientos.filter(m => cuentaDeFuente(m.fuente) !== null)
       for (const x of d.marcados) {
         if (x.caja !== d.caja || x.fecha <= s.fecha || x.fecha > d.hoy) continue
-        const i = libres.findIndex(m => (m.tipo === 'abono') === (x.tipo === 'entrada') && m.monto === x.monto && Math.abs(diasEntre(m.fecha, x.fecha)) <= 5)
+        const i = libres.findIndex(m => (x.suelto || !m.conciliado) && (m.tipo === 'abono') === (x.tipo === 'entrada') && m.monto === x.monto && Math.abs(diasEntre(m.fecha, x.fecha)) <= 5)
         if (i >= 0) libres.splice(i, 1)
         else marcados.push(x)
       }

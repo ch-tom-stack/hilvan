@@ -3,6 +3,7 @@ import { requireAgentToken } from '@/lib/agent-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { adjuntadorDecisiones } from '@/lib/decisiones-io'
 import { claveFactura } from '@/lib/decisiones'
+import { leerCedidas } from '@/lib/caja-io'
 import { emisoraDe } from '@/lib/cotizacion-emisora'
 import { COT_COBRAR_SELECT, calcularTotalCot, clienteCot } from '@/app/actions/financiero-helpers'
 
@@ -10,8 +11,9 @@ export const runtime = 'nodejs'
 
 // GET /api/agent/por-cobrar
 // Cotizaciones facturadas (fecha_factura_emitida no nula) y sin pago
-// (fecha_pago_recibido nula), con aging en días. Cada una trae
-// las `decisiones` vigentes de su número, su cliente o su factura.
+// (fecha_pago_recibido nula), con aging en días.
+// No incluye las cedidas a factoring: ya se cobraron por ese lado.
+// Trae las `decisiones` vigentes de su número, su cliente o su factura.
 export async function GET(req: Request) {
   const unauthorized = requireAgentToken(req)
   if (unauthorized) return unauthorized
@@ -26,9 +28,11 @@ export async function GET(req: Request) {
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
+  const cedidas = await leerCedidas(admin)
+  if (cedidas.error) return NextResponse.json({ error: cedidas.error }, { status: 500 })
   const adjuntar = await adjuntadorDecisiones(admin)
   const hoy = new Date()
-  const filas = (data ?? []).map((c: any) => {
+  const filas = (data ?? []).filter((c: any) => !cedidas.es(c)).map((c: any) => {
     const dias = Math.floor(
       (hoy.getTime() - new Date(c.fecha_factura_emitida).getTime()) / 86400000
     )

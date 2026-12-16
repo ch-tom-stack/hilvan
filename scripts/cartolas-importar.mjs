@@ -35,6 +35,8 @@ import {
   leerCartolaBancoEstado,
   leerEstadoCuentaTC,
   leerTarjeta,
+  saldoBancoEstado,
+  saldoSantander,
   separarNuevas,
 } from './cartolas/lector.mjs'
 
@@ -125,7 +127,7 @@ async function procesar(ruta) {
       throw new Error(`no cuadra: saldo ${clp(b.saldoInicial)} + abonos ${clp(b.abonos)} − cargos ${clp(b.cargos)} vs saldo contable ${clp(b.saldoFinal)}`)
     }
     const filas = b.filas.map((f) => ({ ...f, fuente: cfg.fuente, referencia: f.referencia.replace(/^BE /, `${cfg.prefijo} `) }))
-    return await cruzarEImportar(basename(ruta), filas, cfg.fuente, `cartola BancoEstado ${b.cuenta} (${cfg.fuente}), cuadra con sus saldos`)
+    return await cruzarEImportar(basename(ruta), filas, cfg.fuente, `cartola BancoEstado ${b.cuenta} (${cfg.fuente}), cuadra con sus saldos`, saldoBancoEstado(b))
   }
   const esPdf = /\.pdf$/i.test(ruta)
   const texto = esPdf ? textoPdf(ruta) : readFileSync(ruta, 'latin1')
@@ -133,6 +135,7 @@ async function procesar(ruta) {
   let filas
   let etiqueta
   let fuente
+  let saldo = null
   if (esPdf) {
     const e = leerEstadoCuentaTC(texto)
     if (!/MONTEALEGRE PRODUCCION/i.test(e.titular)) throw new Error(`es de otro titular ("${e.titular}")`)
@@ -151,6 +154,7 @@ async function procesar(ruta) {
       throw new Error(`no cuadra: saldo ${clp(c.saldoInicial)} + abonos ${clp(c.abonos)} − cargos ${clp(c.cargos)} ≠ ${clp(c.saldoFinal)}`)
     }
     filas = filasCartola(c)
+    saldo = saldoSantander(c)
     fuente = FUENTE_CC
     etiqueta = `cartola N°${c.nro} (${c.desde} → ${c.hasta}), cuadra con sus saldos`
   } else if (/^FECHA;ESTABLECIMIENTO;/im.test(texto)) {
@@ -162,18 +166,22 @@ async function procesar(ruta) {
   } else {
     throw new Error('formato desconocido (no es cartola .tx1, estado de cuenta de tarjeta ni movimientos de tarjeta)')
   }
-  return await cruzarEImportar(nombre, filas, fuente, etiqueta)
+  return await cruzarEImportar(nombre, filas, fuente, etiqueta, saldo)
 }
 
-async function cruzarEImportar(nombre, filas, fuente, etiqueta) {
-  if (!filas.length) return { nombre, etiqueta, nuevas: [], yaEstaban: [] }
+async function cruzarEImportar(nombre, filas, fuente, etiqueta, saldo = null) {
+  const saldos = saldo ? [saldo] : []
+  if (!filas.length) {
+    const respuesta = !dry && saldo ? await hilvan('POST', '/api/agent/importar-movimientos', { saldos }) : null
+    return { nombre, etiqueta, nuevas: [], yaEstaban: [], saldo, respuesta }
+  }
 
   const fechas = filas.map((f) => f.fecha).sort()
   const previos = await existentes(fuente, desplazar(fechas[0], -3), desplazar(fechas.at(-1), 3))
   const { nuevas, yaEstaban } = separarNuevas(filas, previos)
   let respuesta = null
-  if (!dry && nuevas.length) respuesta = await hilvan('POST', '/api/agent/importar-movimientos', { movimientos: nuevas })
-  return { nombre, etiqueta, nuevas, yaEstaban, respuesta }
+  if (!dry && (nuevas.length || saldo)) respuesta = await hilvan('POST', '/api/agent/importar-movimientos', { movimientos: nuevas, saldos })
+  return { nombre, etiqueta, nuevas, yaEstaban, saldo, respuesta }
 }
 
 let entradas
@@ -205,6 +213,8 @@ for (const ruta of archivos) {
     console.log(`\n✓ ${nombre}: ${r.etiqueta}`)
     console.log(`  nuevos: ${r.nuevas.length} (abonos ${clp(sumar(r.nuevas, 'abono'))}, cargos ${clp(sumar(r.nuevas, 'cargo'))}) · ya estaban: ${r.yaEstaban.length}`)
     for (const f of r.nuevas) console.log(`    + ${f.fecha} ${f.tipo} ${clp(f.monto)} ${f.descripcion}`)
+    if (r.saldo) console.log(`  saldo al ${r.saldo.fecha}: ${clp(r.saldo.saldo)}${dry ? '' : r.respuesta?.saldos ? '' : ' (ya estaba)'}`)
+    for (const s of r.respuesta?.saldos ?? []) if (s.startsWith('No se guardó')) console.log(`  ! ${s}`)
     if (r.respuesta?.posibles_duplicados?.length) {
       console.log(`  Hilván avisa posibles duplicados (revisar):`)
       for (const p of r.respuesta.posibles_duplicados) console.log(`    ? ${p.fecha} ${p.tipo} ${clp(p.monto)} ${p.descripcion}`)

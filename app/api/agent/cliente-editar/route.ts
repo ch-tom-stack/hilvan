@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { requireAgentToken } from '@/lib/agent-auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { registrarAccion } from '@/lib/agent-audit'
+import { ejecutar, prepararPlazo } from '@/lib/caja-escribir'
 
 export const runtime = 'nodejs'
 
@@ -9,6 +10,8 @@ export const runtime = 'nodejs'
 // Edita los datos de un cliente existente (típico: cargarle el RUT). Solo se
 // tocan los campos presentes en el body. Reversible con hilvan_deshacer
 // (herramienta 'editar-cliente' → restaura los valores previos, no borra la fila).
+// `plazo_pago_dias` (a cuántos días de la factura paga; null = 30) se aplica a
+// todas las fichas con el mismo RUT y queda como acción aparte ('cliente-plazo').
 const EDITABLES = ['nombre', 'empresa', 'email', 'telefono', 'rut', 'direccion', 'ciudad', 'pais', 'notas'] as const
 
 export async function POST(req: Request) {
@@ -47,8 +50,19 @@ export async function POST(req: Request) {
     cambios[k] = nuevo
     previo[k] = (actual as any)[k] ?? null
   }
+  // El plazo va primero: si no es válido, no se guarda nada.
+  let plazo: string | null = null
+  if ('plazo_pago_dias' in body) {
+    const p = await prepararPlazo(admin, clienteId, body.plazo_pago_dias, cambios.rut)
+    if (p.ok) {
+      const r = await ejecutar(admin, p.valor)
+      await registrarAccion({ herramienta: 'cliente-plazo', payload: { descripcion: p.valor.descripcion, ops: r.ok ? r.valor.ops : [] }, resultado_tabla: 'clientes', resultado_id: clienteId, ok: r.ok, error: r.ok ? null : r.error })
+      if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status })
+      plazo = p.valor.descripcion
+    } else if (!p.sin_cambios) return NextResponse.json({ error: p.error }, { status: p.status })
+  }
   if (!Object.keys(cambios).length) {
-    return NextResponse.json({ ok: true, sin_cambios: true, cliente: actual })
+    return NextResponse.json(plazo ? { ok: true, plazo, cliente: actual } : { ok: true, sin_cambios: true, cliente: actual })
   }
 
   const { data, error } = await admin
@@ -69,5 +83,5 @@ export async function POST(req: Request) {
     resultado_id: clienteId,
     ok: true,
   })
-  return NextResponse.json({ ok: true, cliente: data, cambiados: Object.keys(cambios) })
+  return NextResponse.json({ ok: true, cliente: data, cambiados: Object.keys(cambios), ...(plazo ? { plazo } : {}) })
 }

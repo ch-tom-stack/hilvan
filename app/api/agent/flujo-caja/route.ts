@@ -6,7 +6,9 @@ export const runtime = 'nodejs'
 
 // GET /api/agent/flujo-caja
 // Lista las filas de flujo_caja_manual (ingresos/gastos varios), incluidas las
-// creadas al conciliar movimientos sin match.
+// creadas al conciliar movimientos sin match. `estado` separa lo que ya pasó
+// (realizado) de lo planificado en el flujo de caja; `fecha_pago` dice cuándo se
+// concilió algo planificado. Lo planificado sin fecha solo sale sin `periodo`.
 //
 // Query params (todos opcionales):
 //   periodo — YYYY-MM (filtra por el mes de `fecha`)
@@ -25,8 +27,8 @@ export async function GET(req: Request) {
 
   let query = admin
     .from('flujo_caja_manual')
-    .select('id, descripcion, monto, fecha, tipo, created_at, created_by')
-    .order('fecha', { ascending: false })
+    .select('*')
+    .order('fecha', { ascending: false, nullsFirst: false })
     .limit(200)
 
   if (/^\d{4}-\d{2}$/.test(periodo)) {
